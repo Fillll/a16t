@@ -90,6 +90,46 @@ fn busy_timelines_cover_more_than_the_recent_recording_list() -> Result<()> {
 }
 
 #[test]
+fn last_activity_uses_the_latest_end_for_the_matching_channel_frequency_and_source() -> Result<()> {
+    let root = TempDir::new()?;
+    let archive = store(&root, u64::MAX);
+    let old = archive.start_session("four", "live")?;
+    let current = archive.start_session("forty-eight", "live")?;
+    let replay = archive.start_session("four", "replay")?;
+    let expired = archive.save(old, "one", 100, 100, &[0; 1601])?;
+    archive.expire(expired)?;
+    archive.save(current, "one", 100, 150, &[0; 16])?;
+    archive.save(current, "one", 101, 300, &[0; 16])?;
+    archive.save(replay, "one", 100, 400, &[0; 16])?;
+    let incomplete = archive.save(current, "one", 100, 500, &[0; 16])?;
+    let writing = archive.save(current, "one", 100, 600, &[0; 16])?;
+    archive.db()?.execute(
+        "UPDATE clips SET status = CASE WHEN id = ?1 THEN 'incomplete' ELSE 'recording' END
+         WHERE id IN (?1, ?2)",
+        (incomplete, writing),
+    )?;
+    archive.db()?.execute(
+        "WITH RECURSIVE ticks(n) AS (VALUES(1000) UNION ALL SELECT n+1 FROM ticks WHERE n < 1200)
+         INSERT INTO clips(session_id, channel, frequency_hz, start_ms, samples, status,
+                           keep_wav, provider, model, transcription_status)
+         SELECT ?1, 'two', 100, n, 16, 'expired', 0, 'none', '', 'disabled' FROM ticks",
+        [current],
+    )?;
+
+    assert!(archive.recent()?.iter().all(|clip| clip.channel == "two"));
+    let channels = [("one", 101), ("three", 100), ("one", 100)];
+    assert_eq!(
+        archive.last_activity_ms("live", channels)?,
+        [Some(301), None, Some(201)]
+    );
+    assert_eq!(
+        archive.last_activity_ms("replay", channels)?,
+        [None, None, Some(401)]
+    );
+    Ok(())
+}
+
+#[test]
 fn channel_history_crosses_hours_and_sessions_in_stable_capture_order() -> Result<()> {
     let root = TempDir::new()?;
     let archive = store(&root, u64::MAX);

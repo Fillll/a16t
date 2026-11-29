@@ -489,6 +489,27 @@ impl Archive {
         Ok(earliest)
     }
 
+    /// Latest archived transmission ends across sessions, in input order and including expired audio.
+    pub fn last_activity_ms<'a>(
+        &self,
+        source: &str,
+        channels: impl IntoIterator<Item = (&'a str, u64)>,
+    ) -> Result<Vec<Option<i64>>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT MAX(c.start_ms + (c.samples + 15) / 16)
+             FROM clips c JOIN sessions s ON s.id = c.session_id
+             WHERE c.channel = ?1 AND c.frequency_hz = ?2 AND s.source = ?3
+               AND {TRANSMISSION_FILTER}"
+        ))?;
+        Ok(channels
+            .into_iter()
+            .map(|(channel, frequency_hz)| {
+                stmt.query_row((channel, frequency_hz, source), |row| row.get(0))
+            })
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Read a selected or latest transmission, and its immediate chronological neighbors.
     pub fn channel_history(
         &self,

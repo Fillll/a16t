@@ -70,13 +70,19 @@ function meterPercent(value) {
   return value > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(value) + 80) * 1.25)) : 0;
 }
 
-function sampleAge(ms) {
-  if (!ms) return "No samples";
-  const seconds = Math.max(0, (Date.now() - ms) / 1000);
+function relativeAge(ms, now) {
+  const seconds = Math.max(0, (now - ms) / 1000);
   if (seconds < 1) return "Now";
   if (seconds < 60) return Math.floor(seconds) + " s ago";
   if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
-  return calendarDate(ms) + " " + clockTime(ms);
+  if (seconds < 86400) return Math.floor(seconds / 3600) + " h ago";
+  return Math.floor(seconds / 86400) + " d ago";
+}
+
+function sampleAge(ms) {
+  if (!ms) return "No samples";
+  const now = Date.now();
+  return now - ms < 3_600_000 ? relativeAge(ms, now) : calendarDate(ms) + " " + clockTime(ms);
 }
 
 function note(node, message) {
@@ -295,6 +301,7 @@ function applySnapshot(state) {
 
 // Keep buttons, keyboard focus and scroll positions when a new snapshot arrives.
 function updateRows(parent, cache, items, create, update) {
+  const focused = document.activeElement;
   const keys = new Set(items.map(item => item.id));
   for (const [id, row] of cache) {
     if (!keys.has(id)) {
@@ -313,6 +320,7 @@ function updateRows(parent, cache, items, create, update) {
     if (row.button !== next) parent.insertBefore(row.button, next);
     next = row.button.nextElementSibling;
   }
+  if (document.activeElement !== focused && parent.contains(focused)) focused.focus({preventScroll: true});
 }
 
 function channelRow(id) {
@@ -341,16 +349,24 @@ function channelRow(id) {
   return {button, label, freq, bar, threshold, db, status};
 }
 
-function updateChannel(row, channel) {
+function channelView(channel, now) {
   const hasSample = Number.isFinite(channel.last_sample_ms) && channel.last_sample_ms > 0;
-  const stale = hasSample && Date.now() - channel.last_sample_ms > 5000;
-  const active = hasSample && !stale && channel.active;
+  const stale = hasSample && now - channel.last_sample_ms > 5000;
+  const active = hasSample && !stale && Boolean(channel.active);
+  const lastActive = Number.isFinite(channel.last_active_ms) ? channel.last_active_ms : null;
+  const activityTime = active ? channel.active_started_ms : lastActive;
+  return {id: channel.id, channel, hasSample, stale, active, lastActive, activityTime: activityTime ?? 0};
+}
+
+function updateChannel(row, {channel, hasSample, stale, active, lastActive}, now) {
   setText(row.label, channel.label || channel.id);
   setText(row.freq, fmtFreq(channel.frequency_hz));
   row.button.setAttribute("aria-pressed", String(channel.id === selectedChannel));
-  row.button.dataset.active = String(Boolean(active));
-  setText(row.status, !hasSample ? "Waiting" : stale ? "Stale" : active ? "Active" : "Idle");
-  row.status.classList.toggle("active", Boolean(active));
+  row.button.dataset.active = String(active);
+  const status = !hasSample ? "Waiting" : stale ? "Stale" : active ? "Active"
+    : lastActive === null ? "Never" : relativeAge(lastActive, now);
+  setText(row.status, status);
+  row.status.classList.toggle("active", active);
   row.status.classList.toggle("stale", stale);
   row.bar.style.width = (hasSample ? meterPercent(channel.level) : 0) + "%";
   row.threshold.style.left = meterPercent(channel.threshold) + "%";
@@ -360,14 +376,17 @@ function updateChannel(row, channel) {
 function renderChannels() {
   if (!snapshot) return;
   const channels = snapshot.channels;
+  const now = Date.now();
+  const rows = channels.map(channel => channelView(channel, now));
   const filtering = channels.length > 10;
   $("channel-filter-wrap").hidden = !filtering;
   const query = filtering ? $("channel-filter").value.trim().toLowerCase() : "";
-  const visible = channels.filter(channel => !query || [channel.id, channel.label, fmtFreq(channel.frequency_hz)]
-    .some(field => String(field).toLowerCase().includes(query)));
-  const active = channels.filter(channel => channel.active && Date.now() - channel.last_sample_ms < 5000).length;
+  const visible = rows.filter(({channel}) => !query || [channel.id, channel.label, fmtFreq(channel.frequency_hz)]
+    .some(field => String(field).toLowerCase().includes(query)))
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.activityTime - a.activityTime);
+  const active = rows.filter(row => row.active).length;
   setText($("channel-count"), active + " active / " + channels.length);
-  updateRows($("channel-list"), channelNodes, visible, channelRow, updateChannel);
+  updateRows($("channel-list"), channelNodes, visible, channelRow, (row, channel) => updateChannel(row, channel, now));
   note($("channel-empty"), visible.length ? "" : channels.length ? "No matching channels." : "No channels configured.");
   const channel = channels.find(item => item.id === selectedChannel);
   $("inspector").hidden = !channel;
