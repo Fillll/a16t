@@ -129,6 +129,11 @@ class ReplayTest(unittest.TestCase):
                 for row in state["channels"]:
                     self.assertIsNotNone(row["last_sample_ms"])
                     self.assertEqual(row["dropped_samples"], 0)
+                    self.assertIsNone(row["active_started_ms"])
+                    if row["id"] == clip["channel"]:
+                        self.assertIsNotNone(row["last_active_ms"])
+                    else:
+                        self.assertIsNone(row["last_active_ms"])
                 clip_path = "/api/clips/" + str(clip["id"]) + "/audio"
                 with HTTP.open(base + clip_path, timeout=4) as response:
                     self.assertEqual(response.headers.get_content_type(), "audio/ogg")
@@ -149,6 +154,11 @@ class ReplayTest(unittest.TestCase):
                 state = fetch_state(base)
                 self.assertEqual(len(state["channels"]), 48)
                 self.assertEqual(state["clips"], [clip])
+                self.assertEqual(
+                    {row["id"]: row["last_active_ms"] for row in state["channels"]
+                     if row["last_active_ms"] is not None},
+                    {event["channel"]: event["end_ms"]},
+                )
                 with HTTP.open(base + "/api/timeline", timeout=4) as response:
                     self.assertEqual(json.load(response)["transmissions"], [event])
                 with HTTP.open(base + clip_path, timeout=4) as response:

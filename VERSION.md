@@ -2,11 +2,13 @@
 
 ## Unreleased
 
+The Watchboard puts newly active channels first, followed by idle channels ordered by how recently they were active. Idle rows show the elapsed time or Never.
+
 The compact shared header opens the installed profile picker, connection details, and a choice of UTC, local or Pacific time.
 
 Drag the Timeline ruler to browse earlier hours, then choose Back to now to return live. Click anywhere on a channel row to open its archive newest first. Click a transmission to highlight it and show its audio and full transcript inline.
 
-The Marine VHF Watchboard and Timeline show Channel 16 between 15 and 17, with a red label.
+The Marine VHF Timeline shows Channel 16 between 15 and 17, with a red label also used in the Watchboard.
 
 New airband profiles cover SFO Tower and Oakland North Tower together, and ground control at both airports. The Oakland airband profile adds the published 124.900 MHz tower frequency and corrects the 125.350 MHz approach label to East.
 

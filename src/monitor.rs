@@ -60,8 +60,10 @@ pub struct ChannelState {
     pub level: f32,
     pub threshold: f32,
     pub active: bool,
+    pub active_started_ms: Option<i64>,
     pub active_since_ms: Option<i64>,
     pub active_until_ms: Option<i64>,
+    pub last_active_ms: Option<i64>,
     pub last_sample_ms: Option<i64>,
     pub dropped_samples: u64,
 }
@@ -84,10 +86,19 @@ impl App {
         let state = self.health.lock().unwrap();
         !matches!(state.receiver.as_str(), "starting" | "receiving")
     }
-    pub fn new(profile: &Profile, source: String, archive: Archive) -> Self {
+    pub fn new(profile: &Profile, source: String, archive: Archive) -> Result<Self> {
+        let activity = archive
+            .last_activity_ms(
+                &source,
+                profile
+                    .channels
+                    .iter()
+                    .map(|ch| (ch.id.as_str(), ch.frequency_hz)),
+            )
+            .context("read channel activity history")?;
         let mut channels = Vec::new();
         let mut audio = Vec::new();
-        for ch in &profile.channels {
+        for (ch, last_active_ms) in profile.channels.iter().zip(activity) {
             channels.push(ChannelState {
                 id: ch.id.clone(),
                 label: ch.label.clone(),
@@ -96,14 +107,16 @@ impl App {
                 level: 0.0,
                 threshold: profile.detection.activity_threshold,
                 active: false,
+                active_started_ms: None,
                 active_since_ms: None,
                 active_until_ms: None,
+                last_active_ms,
                 last_sample_ms: None,
                 dropped_samples: 0,
             });
             audio.push(broadcast::channel(64).0);
         }
-        Self {
+        Ok(Self {
             profile: profile.id.clone(),
             source,
             archive,
@@ -114,7 +127,7 @@ impl App {
                 archive_error: None,
                 dropped_clips: 0,
             })),
-        }
+        })
     }
     pub fn receiver_status(&self, status: &str) {
         self.health.lock().unwrap().receiver = status.to_owned();
@@ -223,7 +236,15 @@ pub fn receive(
             }
             let state = &mut h.channels[i];
             state.level = detector.level;
-            state.active = detector.active();
+            state.active_started_ms = detector
+                .activity_start()
+                .map(|sample| sample_time_ms(base, sample));
+            state.active = state.active_started_ms.is_some();
+            state.last_active_ms = state.last_active_ms.max(
+                detector
+                    .last_active_sample()
+                    .map(|sample| sample_time_ms(base, sample)),
+            );
             (state.active_since_ms, state.active_until_ms) = detector
                 .recording_interval()
                 .map(|r| {
@@ -237,15 +258,23 @@ pub fn receive(
         }
         Ok(())
     })();
+    let base = epoch.unwrap_or_else(now_ms);
     for (i, detector) in detectors.iter_mut().enumerate() {
         if let Some(segment) = detector.flush() {
-            send(i, epoch.unwrap_or_else(now_ms), segment);
+            send(i, base, segment);
         }
     }
-    for channel in &mut app.health.lock().unwrap().channels {
+    let mut h = app.health.lock().unwrap();
+    for (channel, detector) in h.channels.iter_mut().zip(detectors) {
         channel.active = false;
+        channel.active_started_ms = None;
         channel.active_since_ms = None;
         channel.active_until_ms = None;
+        channel.last_active_ms = channel.last_active_ms.max(
+            detector
+                .last_active_sample()
+                .map(|sample| sample_time_ms(base, sample)),
+        );
         channel.level = 0.0;
     }
     result
@@ -270,7 +299,7 @@ mod tests {
         .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let archive = Archive::open(dir.path().to_owned(), false, 0).unwrap();
-        let app = App::new(&profile, "replay".into(), archive);
+        let app = App::new(&profile, "replay".into(), archive).unwrap();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let mut frame = b"A16F".to_vec();
         frame.extend(0u16.to_le_bytes());
@@ -284,11 +313,15 @@ mod tests {
         let recording = rx.try_recv().unwrap();
         assert_eq!(live.active_since_ms, Some(recording.start_ms));
         assert_eq!(live.active_until_ms, Some(recording.start_ms + 20));
+        assert_eq!(live.active_started_ms, Some(recording.start_ms));
+        assert_eq!(live.last_active_ms, Some(recording.start_ms + 20));
         assert_eq!(recording.audio.len(), 320);
         let state = &app.health.lock().unwrap().channels[0];
         assert!(!state.active);
+        assert_eq!(state.active_started_ms, None);
         assert_eq!(state.active_since_ms, None);
         assert_eq!(state.active_until_ms, None);
+        assert_eq!(state.last_active_ms, live.last_active_ms);
     }
 
     #[test]

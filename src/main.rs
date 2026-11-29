@@ -152,8 +152,8 @@ async fn main() -> Result<()> {
         )
     };
     let archive = Archive::open(args.data_dir.clone(), args.keep_wav, budget)?;
+    let app = App::new(&profile, args.mode.name().into(), archive.clone())?;
     let session = archive.start_session(&profile.id, args.mode.name())?;
-    let app = App::new(&profile, args.mode.name().into(), archive.clone());
     let mut child = receiver_command(&args)
         .spawn()
         .context("launch Python receiver")?;

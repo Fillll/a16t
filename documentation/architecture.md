@@ -21,7 +21,7 @@ A bounded recording queue separates file writes from capture. When it fills, the
 | Request | Result |
 | --- | --- |
 | `GET /` | Static Watchboard |
-| `GET /api/state` | Active profile, source, receiver state, per-channel levels, latest sample times, confirmed live intervals, drop counts, archive errors, and recent recordings |
+| `GET /api/state` | Active profile, source, receiver state, per-channel levels, latest sample and activity times, confirmed live intervals, drop counts, archive errors, and recent recordings |
 | `GET /api/config` | Installed profile IDs and labels, whether switching is managed, and server device and connection metadata |
 | `PUT /api/profile` | Accepts a JSON `{"id":"profile-id"}` for managed profile switching |
 | `GET /api/timeline[?end_ms={timestamp}]` | Profile, source, one-hour bounds (`start_ms`, `end_ms`), earliest matching recording start (`earliest_ms`), and all matching transmissions overlapping the hour |
@@ -35,6 +35,8 @@ The default bind is loopback. This local HTTP interface includes recorded audio 
 Profile discovery reads valid JSON profiles next to the startup profile. Only filenames matching the profile ID are eligible. An optional `--profile-selection PATH` enables profile control for deployments with a receiver supervisor. Rust writes a validated profile ID atomically to that file and returns HTTP 202. The supervisor reads the file and relaunches the receiver with that profile, using the same archive. Clients confirm the change from the subsequent state snapshot. The optional environment variables `A16T_SERVER_HOST`, `A16T_SERVER_ADDRESS` and `A16T_RADIO_DEVICE` supply deployment metadata for the connection panel.
 
 Timeline timestamps are Unix milliseconds with an exclusive end. The hour ends at server time by default. An explicit `end_ms` anchors a historical hour, with future values clamped to server time. Each archived transmission carries its clip ID, channel ID, frequency in Hz, original start and end, and archive status. The query includes earlier sessions in this archive that match the running source, channel ID and frequency, even across profile changes. Expired audio retains its interval. Clients clip bars to the requested window. The channel fields `active_since_ms` and `active_until_ms` describe confirmed audio still being captured and are null otherwise. They use the same sample clock as the archived clip.
+
+The Watchboard uses `active_started_ms` for the first above-threshold window of the current activation, before the minimum duration needed for a clip. `last_active_ms` tracks the latest above-threshold sample during the session. At startup it is seeded from the most recent archived recording end, which includes recording padding. Lookup matches source, channel ID and frequency across profiles and includes recordings with expired audio. Activity too short to archive is available for the current session. Both fields are nullable Unix milliseconds.
 
 The channel history endpoint uses the same source, channel ID and frequency rules across the full archive. It returns `clip`, `previous_id` (older) and `next_id` (newer). Ordering uses the capture start and then the clip ID. A known channel with an empty archive returns null fields. An unknown channel or a clip ID outside that channel's history returns HTTP 404. With `window=true`, the response also includes a `window` with the selected marker, at most 12 markers on either side, and the IDs just beyond the window for paging.
 

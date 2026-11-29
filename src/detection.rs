@@ -53,6 +53,8 @@ pub struct Detector {
     offset: u64,
     history: VecDeque<i16>,
     current: Option<Candidate>,
+    activity_start: Option<u64>,
+    last_active_sample: Option<u64>,
     pub level: f32,
 }
 fn count(seconds: f32) -> usize {
@@ -67,11 +69,19 @@ impl Detector {
             offset: 0,
             history: VecDeque::new(),
             current: None,
+            activity_start: None,
+            last_active_sample: None,
             level: 0.0,
         }
     }
     pub fn active(&self) -> bool {
-        self.current.is_some()
+        self.activity_start.is_some()
+    }
+    pub fn activity_start(&self) -> Option<u64> {
+        self.activity_start
+    }
+    pub fn last_active_sample(&self) -> Option<u64> {
+        self.last_active_sample
     }
     /// Sample range of the open recording once it qualifies for archiving.
     pub fn recording_interval(&self) -> Option<std::ops::Range<u64>> {
@@ -117,6 +127,17 @@ impl Detector {
             return None;
         }
         let voiced = self.level >= self.settings.activity_threshold;
+        let end = self.offset + n as u64;
+        // Keep one activation across recording splits while the signal continues.
+        if voiced {
+            self.activity_start.get_or_insert(self.offset);
+            self.last_active_sample = Some(end);
+        } else if self
+            .last_active_sample
+            .is_some_and(|last| end.saturating_sub(last) >= count(self.settings.hang_sec) as u64)
+        {
+            self.activity_start = None;
+        }
         if voiced && self.current.is_none() {
             let start = self.offset.saturating_sub(self.history.len() as u64);
             self.current = Some(Candidate {
@@ -163,6 +184,7 @@ impl Detector {
         };
         self.pending.clear();
         self.history.clear();
+        self.activity_start = None;
         result.or_else(|| self.finish_candidate())
     }
 }
@@ -186,19 +208,50 @@ mod tests {
             detector.feed(offset, &[4096; WINDOW]);
             offset += WINDOW as u64;
             assert!(detector.active());
+            assert_eq!(detector.activity_start(), Some(quiet.len() as u64));
+            assert_eq!(detector.last_active_sample(), Some(offset));
             assert_eq!(detector.recording_interval(), None);
         }
         detector.feed(offset, &[4096; WINDOW]);
         offset += WINDOW as u64;
         let start = WINDOW as u64;
         assert_eq!(detector.recording_interval(), Some(start..offset));
+        let last_voiced = offset;
         detector.feed(offset, &[0; WINDOW]);
         offset += WINDOW as u64;
         assert_eq!(detector.recording_interval(), Some(start..offset));
+        assert_eq!(detector.last_active_sample(), Some(last_voiced));
         let recording = detector.flush().unwrap();
         assert_eq!(recording.start, start);
         assert_eq!(recording.audio.len() as u64, offset - start);
         assert_eq!(detector.recording_interval(), None);
+        assert_eq!(detector.activity_start(), None);
+        assert_eq!(detector.last_active_sample(), Some(last_voiced));
+    }
+    #[test]
+    fn activity_keeps_its_start_through_a_recording_split() {
+        let mut detector = Detector::new(Settings {
+            warmup_sec: 0.0,
+            min_duration_sec: 0.02,
+            pre_roll_sec: 0.01,
+            hang_sec: 0.02,
+            max_duration_sec: 0.03,
+            ..Settings::default()
+        });
+        detector.feed(0, &[0; WINDOW]);
+        assert_eq!(detector.last_active_sample(), None);
+        let start = WINDOW as u64;
+        let clips = detector.feed(start, &[4096; 2 * WINDOW]);
+        assert_eq!(clips.len(), 1);
+        assert_eq!(detector.recording_interval(), None);
+        assert_eq!(detector.activity_start(), Some(start));
+        let next = start + 2 * WINDOW as u64;
+        detector.feed(next, &[4096; WINDOW]);
+        let end = next + WINDOW as u64;
+        assert_eq!(detector.activity_start(), Some(start));
+        assert!(detector.feed(end, &[0; 2 * WINDOW]).is_empty());
+        assert_eq!(detector.activity_start(), None);
+        assert_eq!(detector.last_active_sample(), Some(end));
     }
     #[test]
     fn pre_roll_and_tail_do_not_turn_a_click_into_a_call() {

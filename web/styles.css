@@ -92,7 +92,7 @@ dd { margin-top: 4px; font: 13px/1.45 var(--mono); overflow-wrap: anywhere; }
 .count { white-space: nowrap; }
 .large-controls { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
 input[type=search] { border: 1px solid var(--line); border-radius: 3px; background: var(--surface); font-size: 13px; padding: 7px 10px; min-width: 0; }
-.channel-header, .channel-row { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(80px, 1fr) 60px; gap: 12px; align-items: center; }
+.channel-header, .channel-row { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(80px, 1fr) 70px; gap: 12px; align-items: center; }
 .channel-header { border-block: 1px solid var(--line); padding: 8px 10px; }
 .channel-header :last-child { text-align: end; }
 .channel-list, .clip-list { max-height: min(43vh, 410px); min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #536663 transparent; }
@@ -102,7 +102,7 @@ input[type=search] { border: 1px solid var(--line); border-radius: 3px; backgrou
 .channel-name, .clip-label { display: block; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
 .channel-row[data-channel="marine-16"] .channel-name { color: var(--distress); }
 .frequency { display: block; margin-top: 2px; }
-.channel-state { justify-self: end; }
+.channel-state { justify-self: end; white-space: nowrap; }
 .channel-state.active { color: var(--accent); }
 .channel-state.active::before { content: "● "; }
 .channel-state.stale { color: var(--warn); }
@@ -146,7 +146,7 @@ input[type=search] { border: 1px solid var(--line); border-radius: 3px; backgrou
   .inspector, .clip-detail { padding: 12px; }
   .metrics { grid-template-columns: repeat(auto-fit,minmax(110px,1fr)); }
 }
-@media (max-width: 360px) { .channel-header, .channel-row { grid-template-columns: minmax(0,1.4fr) minmax(60px,1fr) 51px; gap: 7px; } }
+@media (max-width: 360px) { .channel-header, .channel-row { grid-template-columns: minmax(0,1.4fr) minmax(60px,1fr) 70px; gap: 7px; } }
 @media (max-width: 620px) {
   .masthead { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 0 10px; padding-top: 4px; }
   .brand { grid-area: 1 / 1; min-height: 32px; }
