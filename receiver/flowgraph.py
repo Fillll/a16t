@@ -1,6 +1,7 @@
 """GNU Radio channelization shared between RTL-SDR and file input."""
 
 import math
+import os
 
 from gnuradio import analog, blocks, filter, gr
 from gnuradio.fft import window
@@ -26,7 +27,10 @@ class AudioSink(gr.sync_block):
 def configure_sdr(group, gain):
     from gnuradio import soapy
 
-    source = soapy.source("driver=rtlsdr", "fc32", 1, "", "", [""], [""])
+    device = "driver=rtlsdr"
+    if serial := os.environ.get("A16T_RTLSDR_SERIAL"):
+        device += f",serial={serial}"
+    source = soapy.source(device, "fc32", 1, "", "", [""], [""])
     source.set_sample_rate(0, group["sample_rate_hz"])
     source.set_frequency(0, group["center_frequency_hz"])
     ppm = group.get("ppm_error", 0)

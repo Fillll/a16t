@@ -35,6 +35,8 @@ python3 -c 'from gnuradio import analog, blocks, filter, gr, soapy; import numpy
 SoapySDRUtil --find="driver=rtlsdr"
 ```
 
+On a host with multiple RTL-SDRs, set the optional environment variable `A16T_RTLSDR_SERIAL` to the USB serial of the tuner A16T should open. The SoapySDR command above lists the serials. Assign a different serial to each receiver process.
+
 Only one program can open the dongle at once. The receiver configures manual gain, profile tuning, and bias tee off. To check reception in the Bay Area, select the [weather profile](../profiles/noaa-weather.json) and listen for intelligible speech on KHB49. A handheld tuned to the same frequency gives a second reception check. For marine activity, compare the handheld and A16T during an existing on-air call.
 
 The [National Weather Service](https://www.weather.gov/mtr/nwr) lists Bay Area stations, and the [FCC](https://docs.fcc.gov/public/attachments/DA-17-886A1.pdf) explains the conditions for shore use of portable marine radios.
