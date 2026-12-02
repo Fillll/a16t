@@ -6,6 +6,8 @@ The capture worker writes mono signed 16-bit PCM at 16 kHz to a temporary WAV, f
 
 The archive worker uses FFmpeg with libopus to produce an Ogg Opus file targeting 20 kbit/s in voice mode. Playback is available from the original WAV while encoding is pending. Debug WAV retention keeps the original alongside Opus. If encoding fails the original remains playable, the error appears in clip metadata, and restarting A16T retries the encode. Capture continues independently of the worker.
 
+When receiver input ends, A16T waits for the recording writer to save any final clips. A Watchboard stop or profile switch lets the archive worker finish its current job and leaves remaining queued WAVs playable and ready to resume at startup. A finite `--once` run waits for all queued archive jobs before it exits.
+
 ## Transcription
 
 Transcription is off by default. Configure a provider before launching A16T.

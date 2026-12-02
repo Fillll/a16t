@@ -300,6 +300,24 @@ fn interruption_after_wav_write_recovers_one_playable_clip() -> Result<()> {
 }
 
 #[test]
+fn queued_recordings_remain_playable_when_worker_stops_and_resume_on_reopen() -> Result<()> {
+    let root = TempDir::new()?;
+    let archive = store(&root, u64::MAX);
+    let session = archive.start_session("test", "live")?;
+    let first = archive.save(session, "one", 200, 10, &[123; 8_000])?;
+    let second = archive.save(session, "two", 201, 20, &[123; 8_000])?;
+    archive.process_pending_while(|| !archive.file(first, "opus").exists())?;
+    assert_eq!(archive.audio(first)?.unwrap().1, "audio/ogg");
+    assert_eq!(archive.audio(second)?.unwrap().1, "audio/wav");
+    drop(archive);
+
+    let archive = store(&root, u64::MAX);
+    archive.process_pending()?;
+    assert_eq!(archive.audio(second)?.unwrap().1, "audio/ogg");
+    Ok(())
+}
+
+#[test]
 fn truncated_recording_is_never_encoded_or_served() -> Result<()> {
     let root = TempDir::new()?;
     let archive = store(&root, u64::MAX);

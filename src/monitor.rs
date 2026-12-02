@@ -184,7 +184,7 @@ pub fn receive(
         .collect();
     let mut next = vec![0u64; detectors.len()];
     let mut epoch = None;
-    let send = |index: usize, base: i64, segment: a16t::detection::Segment| {
+    let send = |index: usize, base: i64, segment: a16t::detection::Segment, streaming: bool| {
         let ch = &profile.channels[index];
         let rec = Recording {
             channel: ch.id.clone(),
@@ -192,7 +192,13 @@ pub fn receive(
             start_ms: sample_time_ms(base, segment.start),
             audio: segment.audio,
         };
-        if let Err(e) = writer.try_send(rec) {
+        let result = if streaming {
+            writer.try_send(rec).map_err(|error| error.to_string())
+        } else {
+            // The input has stopped, so waiting here cannot stall sample ingestion.
+            writer.send(rec).map_err(|error| error.to_string())
+        };
+        if let Err(e) = result {
             let mut h = app.health.lock().unwrap();
             h.dropped_clips += 1;
             h.archive_error = Some(format!("Recording handoff failed: {e}"));
@@ -214,7 +220,7 @@ pub fn receive(
             if gap > 0
                 && let Some(segment) = detector.flush()
             {
-                send(i, base, segment);
+                send(i, base, segment, true);
             }
             let audio: Vec<_> = frame
                 .pcm
@@ -228,7 +234,7 @@ pub fn receive(
                 let _ = app.audio[i].send(Bytes::from(frame.pcm));
             }
             for clip in detector.feed(frame.first, &audio) {
-                send(i, base, clip);
+                send(i, base, clip, true);
             }
             let mut h = app.health.lock().unwrap();
             if h.receiver == "starting" {
@@ -261,7 +267,7 @@ pub fn receive(
     let base = epoch.unwrap_or_else(now_ms);
     for (i, detector) in detectors.iter_mut().enumerate() {
         if let Some(segment) = detector.flush() {
-            send(i, base, segment);
+            send(i, base, segment, false);
         }
     }
     let mut h = app.health.lock().unwrap();
@@ -322,6 +328,43 @@ mod tests {
         assert_eq!(state.active_since_ms, None);
         assert_eq!(state.active_until_ms, None);
         assert_eq!(state.last_active_ms, live.last_active_ms);
+    }
+
+    #[test]
+    fn end_of_stream_drains_a_profile_wider_than_the_recording_queue() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let mut profile: Profile =
+            serde_json::from_str(include_str!("../profiles/marine-vhf.json")).unwrap();
+        profile.detection.warmup_sec = 0.0;
+        profile.detection.min_duration_sec = 0.01;
+        let directory = tempfile::tempdir().unwrap();
+        let archive = Archive::open(directory.path().to_owned(), false, 0).unwrap();
+        let app = App::new(&profile, "replay".into(), archive).unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut frames = Vec::new();
+        for index in 0..profile.channels.len() as u16 {
+            frames.extend(b"A16F");
+            frames.extend(index.to_le_bytes());
+            frames.extend(320u32.to_le_bytes());
+            frames.extend(0u64.to_le_bytes());
+            frames.extend(4096i16.to_le_bytes().repeat(320));
+        }
+        let (finished, wait_for_finish) = mpsc::channel::<()>();
+        let consumer = thread::spawn(move || {
+            // Give the terminal burst a chance to fill the one-slot queue.
+            let _ = wait_for_finish.recv_timeout(Duration::from_millis(50));
+            rx.into_iter().collect::<Vec<_>>()
+        });
+        receive(&mut frames.as_slice(), &profile, &app, tx).unwrap();
+        drop(finished);
+        let recordings = consumer.join().unwrap();
+        assert_eq!(recordings.len(), 48);
+        for (recording, channel) in recordings.iter().zip(&profile.channels) {
+            assert_eq!(recording.channel, channel.id);
+            assert_eq!(recording.audio.len(), 320);
+        }
+        assert_eq!(app.health.lock().unwrap().dropped_clips, 0);
     }
 
     #[test]

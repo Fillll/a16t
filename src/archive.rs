@@ -284,13 +284,19 @@ impl Archive {
     }
 
     pub fn process_pending(&self) -> Result<()> {
+        self.process_pending_while(|| true)
+    }
+
+    pub fn process_pending_while(&self, keep_running: impl Fn() -> bool) -> Result<()> {
         let _worker = self
             .0
             .worker
             .lock()
             .map_err(|_| anyhow::anyhow!("archive worker lock poisoned"))?;
-        // Snapshot the backlog so shutdown drains every already-saved clip.
         for id in self.ids("SELECT id FROM clips WHERE status='queued' ORDER BY id")? {
+            if !keep_running() {
+                break;
+            }
             self.process_one(id)?;
             self.prune()?;
         }

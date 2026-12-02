@@ -181,30 +181,44 @@ async fn main() -> Result<()> {
     });
     let done = Arc::new(AtomicBool::new(false));
     let done_worker = done.clone();
+    let drain_archive = args.once;
     let worker_app = app.clone();
     let worker = thread::spawn(move || -> Result<()> {
         while !done_worker.load(Ordering::Acquire) {
-            if let Err(e) = worker_app.archive.process_pending() {
+            if let Err(e) = worker_app
+                .archive
+                .process_pending_while(|| !done_worker.load(Ordering::Acquire))
+            {
                 eprintln!("Archive worker: {e:#}");
                 worker_app.health.lock().unwrap().archive_error =
                     Some(format!("Archive worker: {e}"));
             }
             thread::sleep(Duration::from_millis(200));
         }
-        worker_app.archive.process_pending()
+        if drain_archive {
+            worker_app.archive.process_pending()?;
+        }
+        Ok(())
     });
     let reader_app = app.clone();
     let receiver_child = child.clone();
+    let terminated = Arc::new(AtomicBool::new(false));
+    let receiver_terminated = terminated.clone();
     let mut reader = tokio::task::spawn_blocking(move || -> Result<()> {
         let result = monitor::receive(&mut BufReader::new(pipe), &profile, &reader_app, tx);
-        let mut handle = receiver_child.lock().unwrap();
         if result.is_err() {
-            let _ = handle.kill();
+            let _ = receiver_child.lock().unwrap().kill();
         }
-        let exit = handle.wait()?;
-        drop(handle);
+        let exit = loop {
+            let exit = receiver_child.lock().unwrap().try_wait()?;
+            if let Some(exit) = exit {
+                break exit;
+            }
+            // Keep the child accessible to the shutdown path after its stdout closes.
+            thread::sleep(Duration::from_millis(25));
+        };
         let result = result.and_then(|()| {
-            if exit.success() {
+            if exit.success() || receiver_terminated.load(Ordering::Acquire) {
                 Ok(())
             } else {
                 Err(anyhow::anyhow!("receiver exited with {exit}"))
@@ -243,9 +257,12 @@ async fn main() -> Result<()> {
         }
     }
     if stopping {
+        if !args.once {
+            done.store(true, Ordering::Release);
+        }
         let mut handle = child.lock().unwrap();
-        if handle.try_wait()?.is_none() {
-            let _ = handle.kill();
+        if handle.try_wait()?.is_none() && handle.kill().is_ok() {
+            terminated.store(true, Ordering::Release);
         }
     }
     if !checked {

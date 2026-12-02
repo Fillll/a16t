@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Profile switches save final recordings even when many channels finish together. Queued recordings stay playable while encoding and transcription resume after the switch.
+
 The Watchboard puts newly active channels first, followed by idle channels ordered by how recently they were active. Idle rows show the elapsed time or Never.
 
 The compact shared header opens the installed profile picker, connection details, and a choice of UTC, local or Pacific time.
