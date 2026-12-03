@@ -218,6 +218,18 @@ input[type=search] { border: 1px solid var(--line); border-radius: 3px; backgrou
 .setting-help:empty { display: none; }
 .key-summary, .settings-actions { display: flex; align-items: center; gap: 18px; }
 .key-summary { font: 13px var(--mono); color: var(--soft); }
+.settings-key-input { position: relative; min-width: 0; }
+.settings-section .settings-key-input input { padding-inline-end: 46px; }
+.settings-key-toggle {
+  position: absolute; inset: 1px 1px 1px auto; width: 42px;
+  padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--soft);
+  display: grid; place-items: center;
+}
+.settings-key-toggle:hover:not(:disabled) { color: var(--accent); background: var(--selection); }
+.settings-key-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.settings-key-toggle svg { width: 18px; height: 18px; }
+.settings-key-input input[type=password] + button .key-eye-off,
+.settings-key-input input[type=text] + button .key-eye-on { display: none; }
 .setting-text-button { border: 0; background: transparent; color: var(--accent); min-height: 34px; font-size: 13px; padding: 0 2px; }
 .setting-text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .settings-actions { margin-top: 24px; }

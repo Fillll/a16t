@@ -4,7 +4,7 @@ The Watchboard, Timeline and Settings share a compact header. Click the active p
 
 Click the clock to choose UTC, the browser's local time, or Pacific time. This sets the displayed time across all three screens and persists in the browser. The first visit defaults to UTC.
 
-Open the gear beside the clock to reach Settings, or bookmark `/#settings`. The usage panel counts retained recordings across profiles and shows their combined audio size and duration. Use **Transcribe new recordings** to opt in, enter an OpenAI API key if needed, and choose **Save changes**. A configured key can be reused or replaced. Clips captured with transcription off display that status in their recording details.
+Open the gear beside the clock to reach Settings, or bookmark `/#settings`. The usage panel counts retained recordings across profiles and shows their combined audio size and duration. Use **Transcribe new recordings** to opt in, enter an OpenAI API key if needed, and choose **Save changes**. Use the eye button to show or hide the key while typing it. A configured key can be reused or replaced. Clips captured with transcription off display that status in their recording details.
 
 The storage controls move the audio archive to a single receiver folder and set its size limit in MiB. Select an audio quality for new captures and compare the estimated recorded audio time for each format at that limit. Lowering the limit below current usage can permanently expire the oldest audio. The screen asks for confirmation before saving such a reduction. The archive keeps expired clips' history and transcripts. [Recording storage and retention](storage.md)
 

@@ -5,6 +5,8 @@ window.a16tSettings = (() => {
   const view = get("view");
   const enabled = get("transcription");
   const key = get("api-key");
+  const keyInput = get("key-input");
+  const keyToggle = get("key-toggle");
   const folder = get("directory");
   const limit = get("retention");
   const format = get("format");
@@ -14,6 +16,24 @@ window.a16tSettings = (() => {
   let saving = false;
   let visit = 0;
   let refreshTimer;
+
+  function showKey(visible) {
+    const type = visible ? "text" : "password";
+    if (key.type === type) return;
+    const start = key.selectionStart;
+    const end = key.selectionEnd;
+    const direction = key.selectionDirection;
+    key.type = type;
+    key.setSelectionRange(start, end, direction);
+    const label = visible ? "Hide OpenAI API key" : "Show OpenAI API key";
+    keyToggle.setAttribute("aria-label", label);
+    keyToggle.title = label;
+  }
+
+  function clearKey() {
+    key.value = "";
+    showKey(false);
+  }
 
   function size(bytes) {
     const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -96,8 +116,9 @@ window.a16tSettings = (() => {
       ? "Transcribe finished clips with the receiver’s local Whisper model."
       : "Send finished clips to OpenAI for transcription. OpenAI usage charges apply.";
     get("saved-key").hidden = !configured || editingKey;
-    key.hidden = !editable || (configured && !editingKey);
-    key.disabled = key.hidden;
+    keyInput.hidden = !editable || (configured && !editingKey);
+    key.disabled = keyInput.hidden;
+    if (keyInput.hidden) showKey(false);
     key.required = enabled.checked && !configured && !local && editable;
     get("replace-key").hidden = !editable;
     get("key-note").textContent = !configured && !local
@@ -118,7 +139,7 @@ window.a16tSettings = (() => {
     format.replaceChildren(...data.audio_formats.map(option =>
       new Option(option.label, option.id)));
     format.value = data.audio_format;
-    key.value = "";
+    clearKey();
     editingKey = false;
     get("fields").disabled = !data.settings_editable;
     get("access").hidden = data.settings_editable;
@@ -161,7 +182,7 @@ window.a16tSettings = (() => {
     const id = ++visit;
     clearInterval(refreshTimer);
     current = null;
-    key.value = "";
+    clearKey();
     get("fields").disabled = true;
     get("retry").hidden = true;
     feedback("Loading settings…");
@@ -181,11 +202,12 @@ window.a16tSettings = (() => {
   function hide() {
     ++visit;
     clearInterval(refreshTimer);
-    key.value = "";
+    clearKey();
     current = null;
     saving = false;
   }
 
+  keyToggle.addEventListener("click", () => showKey(key.type === "password"));
   get("replace-key").addEventListener("click", () => {
     editingKey = true;
     update();
@@ -209,6 +231,7 @@ window.a16tSettings = (() => {
     }
     const id = visit;
     saving = true;
+    showKey(false);
     get("fields").disabled = true;
     const moving = body.recording_directory !== undefined;
     feedback(moving ? "Moving recordings to the selected folder…" : "Saving settings…");
