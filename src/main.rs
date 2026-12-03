@@ -1,6 +1,7 @@
 mod control;
 mod monitor;
 mod web;
+mod web_settings;
 
 use a16t::archive::Archive;
 use anyhow::{Context, Result, bail, ensure};
@@ -243,7 +244,11 @@ async fn main() -> Result<()> {
             args.profile_selection,
             bind,
         ));
-        let server = axum::serve(listener, router).into_future();
+        let server = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .into_future();
         tokio::pin!(server);
         tokio::select! {
             result = &mut server => { reader_error = result.err().map(anyhow::Error::from); }

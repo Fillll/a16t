@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/timeline.css">
   <script src="/timeline.js" defer></script>
+  <script src="/settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -54,6 +55,12 @@
           <div class="mast-options" id="clock-options"></div>
         </section>
       </div>
+      <a href="#settings" id="settings-link" title="Settings" aria-label="Settings">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m9.5 4 .7-2h3.6l.7 2 1.8 1 2.1-.4 1.8 3.1-1.4 1.6v2.1l1.4 1.6-1.8 3.1-2.1-.4-1.8 1-.7 2h-3.6l-.7-2-1.8-1-2.1.4-1.8-3.1 1.4-1.6V9.3L3.8 7.7l1.8-3.1 2.1.4Z" transform="translate(0 1.5)"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </a>
     </div>
   </header>
   <main>
@@ -94,6 +101,65 @@
       </section>
     </div>
     <section id="timeline-view" aria-labelledby="title" hidden></section>
+    <section id="settings-view" data-editor-url="" aria-labelledby="title" hidden>
+      <aside class="settings-usage" aria-labelledby="usage-title">
+        <h2 id="usage-title">Recording archive</h2>
+        <dl>
+          <div><dt>Recordings on disk</dt><dd id="settings-count">—</dd></div>
+          <div><dt>Audio on disk</dt><dd id="settings-bytes">—</dd></div>
+        </dl>
+        <meter id="settings-meter" min="0" max="100" value="0" aria-label="Storage limit used" hidden></meter>
+        <p class="setting-help" id="settings-usage-limit"></p>
+      </aside>
+      <form id="settings-form">
+        <div class="settings-access" id="settings-access" hidden>
+          <p id="settings-access-note"></p>
+          <a id="settings-editor-link" hidden>Edit settings on this Mac <span aria-hidden="true">↗</span></a>
+        </div>
+        <fieldset id="settings-fields" disabled>
+          <legend class="sr-only">Receiver settings</legend>
+          <section class="settings-section" aria-labelledby="speech-title">
+            <h2 id="speech-title">Transcription</h2>
+            <div class="settings-toggle-row">
+              <label for="settings-transcription" id="speech-switch-label">Transcribe new recordings</label>
+              <label class="settings-switch">
+                <input type="checkbox" role="switch" id="settings-transcription" aria-labelledby="speech-switch-label">
+                <span class="switch-state" id="settings-switch-state" aria-hidden="true">Off</span>
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+            <p class="setting-help" id="settings-provider-note"></p>
+            <div class="settings-field key-field">
+              <label for="settings-api-key" id="settings-key-label">OpenAI API key</label>
+              <div id="settings-saved-key" class="key-summary" hidden>
+                <span>Key configured</span><button type="button" class="setting-text-button" id="settings-replace-key">Replace key</button>
+              </div>
+              <input id="settings-api-key" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="none" aria-describedby="settings-key-note" placeholder="Enter API key">
+              <p class="setting-help" id="settings-key-note"></p>
+            </div>
+          </section>
+          <section class="settings-section" aria-labelledby="storage-title">
+            <h2 id="storage-title">Recording storage</h2>
+            <div class="settings-field">
+              <label for="settings-directory">Recordings folder</label>
+              <input type="text" id="settings-directory" required spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="settings-directory-note">
+              <p class="setting-help" id="settings-directory-note">Enter an absolute path on the receiver. Earlier recordings stay in their original folders.</p>
+            </div>
+            <div class="settings-field">
+              <label for="settings-retention">Archive size limit</label>
+              <div class="settings-number"><input id="settings-retention" type="number" min="0" step="1" required aria-describedby="settings-retention-note"><span>MiB</span></div>
+              <p class="setting-help" id="settings-retention-note">The oldest audio expires first. Recording history and transcripts are kept.</p>
+            </div>
+          </section>
+          <div class="settings-actions">
+            <button class="listen-button" type="submit" id="settings-save" disabled>Save changes</button>
+            <button class="setting-text-button" type="button" id="settings-reset" hidden>Discard changes</button>
+          </div>
+        </fieldset>
+        <p role="status" id="settings-feedback"></p>
+        <button type="button" id="settings-retry" class="setting-text-button" hidden>Retry</button>
+      </form>
+    </section>
   </main>
 </body>
 </html>

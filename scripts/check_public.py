@@ -38,7 +38,7 @@ def main():
         files[name] = oid.decode()
     for name, oid in files.items():
         path = Path(name)
-        if (set(path.parts) & PRIVATE_PARTS or path.name == ".env" or path.name.startswith(".env.")
+        if (set(path.parts) & PRIVATE_PARTS or path.name in {".env", "watchboard-settings.json"} or path.name.startswith(".env.")
                 or (path.suffix.lower() in PRIVATE_SUFFIXES and name not in PUBLIC_AUDIO)):
             issues.append(f"{name}: private file type or directory")
             continue

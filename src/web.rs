@@ -354,6 +354,21 @@ pub fn router(app: App) -> Router {
                 )
             }),
         )
+        .route(
+            "/settings.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/settings.js"),
+                )
+            }),
+        )
+        .route(
+            "/api/settings",
+            get(crate::web_settings::read)
+                .put(crate::web_settings::update)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/api/state", get(state))
         .route("/api/timeline", get(timeline))
         .route("/api/channels/{channel}/history", get(channel_history))

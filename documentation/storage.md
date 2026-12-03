@@ -8,9 +8,19 @@ The archive worker uses FFmpeg with libopus to produce an Ogg Opus file targetin
 
 When receiver input ends, A16T waits for the recording writer to save any final clips. A Watchboard stop or profile switch lets the archive worker finish its current job and leaves remaining queued WAVs playable and ready to resume at startup. A finite `--once` run waits for all queued archive jobs before it exits.
 
+## Recording folder and usage
+
+Settings shows the count of retained recordings and their combined audio size across capture sessions and recording folders. A queued recording counts once its WAV has been published. After encoding, the size includes the Opus file and any original WAV kept for debugging or transcription retries. Expired recordings keep their Timeline entries and drop out of these totals. SQLite metadata and in-progress temporary files use additional disk space.
+
+Changing the recording folder applies to new captures. Existing clips retain their original file locations for playback, encoding, recovery and retention. The archive database and Watchboard settings stay in the data directory passed at launch. Earlier archives continue to find their recordings under `clips/`.
+
+Enter an absolute path on the receiver. A16T can create the final folder under an existing writable parent. To select an existing folder, use an empty private directory owned by the A16T service account (mode `0700` on Unix), or a folder previously selected by this archive. A16T writes a private archive marker there to recognize the volume and prevent overlapping recording IDs from overwriting another archive's files.
+
+For an external disk, mount it first and grant the service account access. A systemd service using `ProtectSystem=strict` also needs the mounted recording location in its `ReadWritePaths` configuration. Keep the volume mounted while recording there. If it becomes unavailable, new captures to that destination report a recording error. Reconnecting the same folder restores access to previously saved clips.
+
 ## Transcription
 
-Transcription is off by default. Configure a provider before launching A16T.
+Transcription is off by default. Use Watchboard Settings to enter an OpenAI API key and enable transcription for newly recorded clips. The application also accepts these launch defaults.
 
 | Provider | Configuration |
 | --- | --- |
@@ -18,12 +28,12 @@ Transcription is off by default. Configure a provider before launching A16T.
 | Local | Set `A16T_WHISPER_MODEL` to a local whisper.cpp model file. A16T selects the local provider when this variable is set. The executable defaults to `whisper-cli` on PATH. Override with `A16T_WHISPER_BIN`. |
 | OpenAI | Set `A16T_TRANSCRIPTION_PROVIDER=openai` and supply `A16T_OPENAI_API_KEY` or `OPENAI_API_KEY` in the environment. The model defaults to `gpt-4o-transcribe` and can be selected with `A16T_OPENAI_MODEL`. The host needs curl. This provider can incur charges. |
 
-Both providers receive the completed original WAV. The cloud provider limits each file to 25 MB, uses a fixed HTTPS endpoint, and passes authorization to curl through standard input. The API key is never saved to SQLite. A queued job records its provider and model at capture time. If the provider has changed after restart, the job pauses until the original provider is enabled again.
+Both providers receive the completed original WAV. The cloud provider limits each file to 25 MB, uses a fixed HTTPS endpoint, and passes authorization to curl through standard input. Settings overrides are saved atomically in `watchboard-settings.json` in the private data directory. On Unix the file is readable only by the service account. It includes a key entered through Settings. The API returns only whether a key is configured. An empty key field keeps the existing key. A saved key takes precedence over the environment. A launch-configured local provider resumes when enabled unless the operator supplies an OpenAI key. A queued job records its provider and model at capture time. If the provider changes, the job pauses until the original provider is enabled again. A request already in flight can finish. Clips captured while transcription was disabled retain that status.
 
 A16T commits a marker before issuing any cloud request. An interruption before the response is committed, including one after the provider has received the audio, leaves the request `uncertain`. Review the provider's records before deciding whether another request is appropriate. The application makes one automatic submission per job. Successful transcripts remain in SQLite.
 
 ## Retention
 
-Encoding preserves the original WAV for paused, failed, or uncertain transcription jobs. Debug mode also preserves originals for successful or disabled transcription. The byte budget covers all archived audio, including these originals and failed encodes. When expiration reaches a clip, both the WAV and Opus are removed. Its history, transcript, and transcription outcome remain in SQLite. Expiration proceeds oldest first by capture time; a zero-byte budget expires all completed clip audio. A16T records expiration before deleting files so an interrupted cleanup finishes at next startup.
+Encoding preserves the original WAV for paused, failed, or uncertain transcription jobs. Debug mode also preserves originals for successful or disabled transcription. The initial budget comes from `--budget-mib`. Changing the limit in Settings persists a new value in MiB (1,048,576 bytes) for this archive across profile changes and restarts. The worker applies the limit even when no new clip arrives. Lowering the limit can expire existing audio. The byte budget covers all archived audio, including these originals and failed encodes. When expiration reaches a clip, both the WAV and Opus are removed. Its history, transcript, and transcription outcome remain in SQLite. Expiration proceeds oldest first by capture time; a zero-byte budget expires all completed clip audio. A16T records expiration before deleting files so an interrupted cleanup finishes at next startup.
 
 Queued recordings, SQLite metadata, and temporary encoding files need additional working space. Keep the private data directory outside source control.

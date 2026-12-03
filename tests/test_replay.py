@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +57,39 @@ def fetch_state(base):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_settings_http_and_restart(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            archive = Path(scratch)
+            destination = str(archive.resolve() / "second-folder")
+            with run_receiver(archive) as base:
+                url = base + "/api/settings"
+                with HTTP.open(url, timeout=4) as response:
+                    settings = json.load(response)
+                    self.assertTrue(settings["settings_editable"])
+                    self.assertFalse(settings["transcription_enabled"])
+                key = "synthetic-test-key"
+                body = json.dumps({"openai_api_key": key, "recording_directory": destination,
+                                   "retention_mib": 32}).encode()
+                headers = {"Content-Type": "application/json", "Origin": base}
+                request = Request(url, data=body, headers=headers, method="PUT")
+                with HTTP.open(request, timeout=4) as response:
+                    settings = json.load(response)
+                    self.assertTrue(settings["openai_key_configured"])
+                    self.assertNotIn(key, json.dumps(settings))
+                    self.assertEqual(settings["recording_directory"], destination)
+                denied = Request(url, data=b'{"retention_mib":0}', method="PUT",
+                                 headers={**headers, "Origin": "http://other.invalid"})
+                with self.assertRaises(HTTPError) as error:
+                    HTTP.open(denied, timeout=4)
+                self.assertEqual(error.exception.code, 403)
+            with run_receiver(archive) as base:
+                with HTTP.open(base + "/api/settings", timeout=4) as response:
+                    settings = json.load(response)
+                    self.assertEqual(settings["retention_mib"], 32)
+                    self.assertEqual(settings["recording_directory"], destination)
+                    self.assertTrue(settings["openai_key_configured"])
+                    self.assertFalse(settings["transcription_enabled"])
+
     def test_receiver_watchboard_and_archive(self):
         self.assertTrue(BINARY.is_file(), "Build the application first with cargo build.")
         with tempfile.TemporaryDirectory() as scratch:

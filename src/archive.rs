@@ -1,5 +1,10 @@
+mod locations;
 mod media;
+pub use locations::RecordingStats;
+mod settings;
 mod speech;
+
+pub use settings::{SettingsUpdate, WatchboardSettings};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -7,7 +12,10 @@ use serde::Serialize;
 use std::{
     fs::{self, File},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use speech::Speech;
@@ -18,9 +26,13 @@ pub struct Archive(Arc<Inner>);
 struct Inner {
     db: Mutex<Connection>,
     dir: PathBuf,
+    archive_token: String,
     keep_wav: bool,
     budget: u64,
     speech: Speech,
+    settings: Mutex<settings::Preferences>,
+    settings_path: PathBuf,
+    settings_changed: AtomicBool,
     worker: Mutex<()>,
     _lock: ArchiveLock,
 }
@@ -163,12 +175,19 @@ impl Archive {
                 WHERE samples > 0 AND status NOT IN ('recording', 'incomplete');
         ",
         )?;
+        let settings_path = root.join("watchboard-settings.json");
+        let preferences = settings::Preferences::load(&settings_path)?;
+        let archive_token = locations::initialize(&db)?;
         let store = Self(Arc::new(Inner {
+            archive_token,
             db: Mutex::new(db),
             dir,
             keep_wav,
             budget,
             speech,
+            settings: Mutex::new(preferences),
+            settings_path,
+            settings_changed: AtomicBool::new(false),
             worker: Mutex::new(()),
             _lock: ArchiveLock(lock),
         }));
@@ -184,8 +203,9 @@ impl Archive {
             .map_err(|_| anyhow::anyhow!("archive database lock poisoned"))
     }
 
+    #[cfg(test)]
     fn file(&self, id: i64, extension: &str) -> PathBuf {
-        self.0.dir.join(format!("{id}.{extension}"))
+        self.clip_files(id).unwrap().unwrap().path(extension)
     }
 
     pub fn start_session(&self, profile: &str, source: &str) -> Result<i64> {
@@ -207,16 +227,25 @@ impl Archive {
     ) -> Result<i64> {
         ensure!(!samples.is_empty(), "cannot save an empty clip");
         let id = {
+            let preferences = self.preferences()?;
+            let speech = preferences.speech(&self.0.speech);
             let db = self.db()?;
-            let speech = &self.0.speech;
-            db.execute("INSERT INTO clips(session_id,channel,frequency_hz,start_ms,samples,keep_wav,provider,model,transcription_status)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            db.execute("INSERT INTO clips(session_id,channel,frequency_hz,start_ms,samples,keep_wav,provider,model,transcription_status,recordings_dir)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![session,channel,frequency_hz,start_ms,samples.len(),self.0.keep_wav,speech.provider,speech.model,
-                    if speech.provider == "none" { "disabled" } else { "pending" }])?;
+                    if speech.provider == "none" { "disabled" } else { "pending" }, preferences.recording_directory])?;
             db.last_insert_rowid()
         };
-        let part = self.file(id, "wav.part");
-        let wav = self.file(id, "wav");
+
+        let Some(files) = self.clip_files(id)? else {
+            self.db()?.execute(
+                "UPDATE clips SET status='incomplete',error='Recording folder unavailable' WHERE id=?1",
+                [id],
+            )?;
+            anyhow::bail!("Recording folder unavailable");
+        };
+        let part = files.path("wav.part");
+        let wav = files.path("wav");
         if let Err(error) = media::write_wav(&part, samples) {
             self.db()?.execute(
                 "UPDATE clips SET status='incomplete',error='WAV write failed' WHERE id=?1",
@@ -240,8 +269,11 @@ impl Archive {
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (id, count) in recording {
-            let wav = self.file(id, "wav");
-            let part = self.file(id, "wav.part");
+            let Some(files) = self.clip_files(id)? else {
+                continue;
+            };
+            let wav = files.path("wav");
+            let part = files.path("wav.part");
             if !wav.exists() && media::complete_wav(&part, count)? {
                 media::publish(&part, &wav)?;
             }
@@ -260,19 +292,17 @@ impl Archive {
                 (id, status, error),
             )?;
         }
+        let provider = self.preferences()?.speech(&self.0.speech).provider;
         let db = self.db()?;
         db.execute("UPDATE clips SET transcription_status='uncertain',error='Cloud request interrupted; completion unknown' WHERE transcription_status='sending'", [])?;
-        db.execute("UPDATE clips SET transcription_status='pending',status='queued',error=NULL WHERE transcription_status='paused' AND provider=?1 AND status='ready'", [&self.0.speech.provider])?;
+        db.execute("UPDATE clips SET transcription_status='pending',status='queued',error=NULL WHERE transcription_status='paused' AND provider=?1 AND status='ready'", [&provider])?;
         // Encoding is local and can be replayed. A completed or uncertain cloud request stays untouched.
         db.execute("UPDATE clips SET status='queued' WHERE status='failed'", [])?;
         drop(db);
         for id in self.ids("SELECT id FROM clips WHERE status='expiring'")? {
             self.expire(id)?;
         }
-        for id in self.ids("SELECT id FROM clips WHERE status='ready' AND keep_wav=0 AND transcription_status IN ('disabled','complete')")? {
-            media::remove(&self.file(id,"wav"))?;
-        }
-        Ok(())
+        self.recover_wav_cleanup()
     }
 
     fn ids(&self, sql: &str) -> Result<Vec<i64>> {
@@ -293,6 +323,12 @@ impl Archive {
             .worker
             .lock()
             .map_err(|_| anyhow::anyhow!("archive worker lock poisoned"))?;
+        if self.0.settings_changed.swap(false, Ordering::AcqRel)
+            && let Err(error) = self.apply_settings_to_archive()
+        {
+            self.0.settings_changed.store(true, Ordering::Release);
+            return Err(error);
+        }
         for id in self.ids("SELECT id FROM clips WHERE status='queued' ORDER BY id")? {
             if !keep_running() {
                 break;
@@ -304,8 +340,11 @@ impl Archive {
     }
 
     fn process_one(&self, id: i64) -> Result<()> {
-        let wav = self.file(id, "wav");
-        let opus = self.file(id, "opus");
+        let Some(files) = self.clip_files(id)? else {
+            return Ok(());
+        };
+        let wav = files.path("wav");
+        let opus = files.path("opus");
         let (provider, model, state, keep_wav): (String, String, String, bool) =
             self.db()?.query_row(
                 "SELECT provider,model,transcription_status,keep_wav FROM clips WHERE id=?1",
@@ -313,12 +352,12 @@ impl Archive {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
         let state = if state == "pending" {
-            self.transcribe(id, &provider, &model)?
+            self.transcribe(id, &provider, &model, &wav)?
         } else {
             state
         };
         if !opus.is_file() {
-            let part = self.file(id, "opus.part");
+            let part = files.path("opus.part");
             if let Err(error) =
                 media::encode(&wav, &part).and_then(|()| media::publish(&part, &opus))
             {
@@ -345,21 +384,33 @@ impl Archive {
         Ok(())
     }
 
-    fn transcribe(&self, id: i64, provider: &str, model: &str) -> Result<String> {
-        let wav = self.file(id, "wav");
-        let (state, result, error) = if provider != self.0.speech.provider {
+    fn transcribe(
+        &self,
+        id: i64,
+        provider: &str,
+        model: &str,
+        wav: &std::path::Path,
+    ) -> Result<String> {
+        let (speech, key) = {
+            let preferences = self.preferences()?;
+            (
+                preferences.speech(&self.0.speech),
+                preferences.openai_api_key.clone(),
+            )
+        };
+        let (state, result, error) = if provider != speech.provider {
             (
                 "paused",
                 None,
                 Some("Enable the original provider to resume this job".into()),
             )
         } else if provider == "local" {
-            match self.0.speech.local(&wav, model) {
+            match speech.local(wav, model) {
                 Ok(text) => ("complete", Some(text), None),
                 Err(e) => ("failed", None, Some(format!("{e:#}"))),
             }
         } else {
-            match self.0.speech.cloud_request(&wav, model) {
+            match speech.cloud_request(wav, model, key) {
                 Err(e) => ("failed", None, Some(format!("{e:#}"))),
                 Ok(request) => {
                     self.db()?.execute(
@@ -386,12 +437,16 @@ impl Archive {
             [],
             |r| r.get(0),
         )?;
-        if bytes <= self.0.budget {
+        if bytes <= self.preferences()?.budget(self.0.budget) {
             return Ok(());
         }
         for id in self
             .ids("SELECT id FROM clips WHERE status IN ('ready','failed') ORDER BY start_ms,id")?
         {
+            // Preserve the oldest-first order while a recording volume is disconnected.
+            if self.clip_files(id)?.is_none() {
+                break;
+            }
             let size: u64 = self.db()?.query_row(
                 "SELECT retained_bytes FROM clips WHERE id=?1",
                 [id],
@@ -401,7 +456,7 @@ impl Archive {
                 .execute("UPDATE clips SET status='expiring' WHERE id=?1", [id])?;
             self.expire(id)?;
             bytes = bytes.saturating_sub(size);
-            if bytes <= self.0.budget {
+            if bytes <= self.preferences()?.budget(self.0.budget) {
                 break;
             }
         }
@@ -409,8 +464,11 @@ impl Archive {
     }
 
     fn expire(&self, id: i64) -> Result<()> {
+        let Some(files) = self.clip_files(id)? else {
+            return Ok(());
+        };
         for extension in ["wav", "opus", "wav.part", "opus.part", "transcript.txt"] {
-            media::remove(&self.file(id, extension))?;
+            media::remove(&files.path(extension))?;
         }
         self.db()?.execute(
             "UPDATE clips SET status='expired',retained_bytes=0 WHERE id=?1",
@@ -663,18 +721,13 @@ impl Archive {
     }
 
     pub fn audio(&self, id: i64) -> Result<Option<(PathBuf, &'static str)>> {
-        let exists = self
-            .db()?
-            .query_row(
-                "SELECT 1 FROM clips WHERE id=?1 AND status IN ('queued','ready','failed')",
-                [id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if exists {
+        let dir: Option<Option<String>> = self.db()?.query_row(
+            "SELECT recordings_dir FROM clips WHERE id=?1 AND status IN ('queued','ready','failed')",
+            [id], |row| row.get(0)
+        ).optional()?;
+        if let Some(files) = dir.and_then(|dir| self.files_in(id, dir.as_deref())) {
             for (ext, mime) in [("opus", "audio/ogg"), ("wav", "audio/wav")] {
-                let path = self.file(id, ext);
+                let path = files.path(ext);
                 if path.is_file() {
                     return Ok(Some((path, mime)));
                 }

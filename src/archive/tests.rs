@@ -1,7 +1,7 @@
 use super::*;
 use tempfile::TempDir;
 
-fn store(root: &TempDir, budget: u64) -> Archive {
+pub(super) fn store(root: &TempDir, budget: u64) -> Archive {
     Archive::open_with(
         root.path().to_owned(),
         false,
@@ -499,5 +499,132 @@ fn headless_results_scope_errors_to_the_session_after_retention() -> Result<()> 
     assert!(error.contains(&format!("clip {id}")));
     assert!(error.contains("Opus encoding failed"));
     assert!(archive.session_failure(second)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn recordings_keep_their_destinations_across_switches_recovery_and_retention() -> Result<()> {
+    let root = TempDir::new()?;
+    let mount = TempDir::new()?;
+    let custom = mount.path().join("marine");
+    let archive = store(&root, u64::MAX);
+    let session = archive.start_session("test", "live")?;
+    let old = archive.save(session, "one", 100, 100, &[0; 16])?;
+    let select = |path: &std::path::Path| SettingsUpdate {
+        recording_directory: Some(path.to_str().unwrap().into()),
+        ..Default::default()
+    };
+    archive.update_settings(select(&custom))?;
+    let recent = archive.save(session, "one", 100, 200, &[0; 100])?;
+    let stats = archive.recording_stats()?;
+    assert_eq!(
+        (stats.recording_count, stats.recording_bytes),
+        (2, 2 * 44 + 2 * 116)
+    );
+    assert_eq!(
+        archive.audio(old)?.unwrap().0,
+        root.path().canonicalize()?.join(format!("clips/{old}.wav"))
+    );
+    let custom = custom.canonicalize()?;
+    assert_eq!(
+        archive.audio(recent)?.unwrap().0,
+        custom.join(format!("{recent}.wav"))
+    );
+    fs::rename(
+        archive.file(recent, "wav"),
+        archive.file(recent, "wav.part"),
+    )?;
+    archive
+        .db()?
+        .execute("UPDATE clips SET status='recording' WHERE id=?1", [recent])?;
+    drop(archive);
+
+    let archive = store(&root, u64::MAX);
+    assert_eq!(
+        archive.settings()?.recording_directory,
+        custom.to_str().unwrap()
+    );
+    assert_eq!(archive.audio(recent)?.unwrap().1, "audio/wav");
+    archive.update_settings(select(&root.path().join("clips")))?;
+    archive.process_pending()?;
+    let bytes = fs::metadata(archive.file(old, "opus"))?.len()
+        + fs::metadata(archive.file(recent, "opus"))?.len();
+    assert_eq!(archive.recording_stats()?.recording_bytes, bytes);
+    drop(archive);
+
+    let archive = store(&root, 0);
+    assert_eq!(archive.recording_stats()?.recording_count, 0);
+    assert_eq!(archive.recording_stats()?.recording_bytes, 0);
+    assert!(!custom.join(format!("{recent}.opus")).exists());
+    assert!(archive.audio(old)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn recording_directories_reject_collisions_and_do_not_recreate_missing_media() -> Result<()> {
+    let first = TempDir::new()?;
+    let second = TempDir::new()?;
+    let media = TempDir::new()?;
+    let dir = media.path().join("radio");
+    let archive = store(&first, u64::MAX);
+    let other = store(&second, u64::MAX);
+    assert!(archive.prepare_recording_directory("relative").is_err());
+    assert!(
+        archive
+            .prepare_recording_directory(&other.default_recording_directory())
+            .is_err()
+    );
+    let destination = archive.prepare_recording_directory(dir.to_str().unwrap())?;
+    assert!(other.prepare_recording_directory(&destination).is_err());
+    archive.update_settings(SettingsUpdate {
+        recording_directory: Some(destination),
+        ..Default::default()
+    })?;
+    let id = archive.save(
+        archive.start_session("test", "live")?,
+        "one",
+        100,
+        10,
+        &[0; 16],
+    )?;
+    let unplugged = media.path().join("detached");
+    fs::rename(&dir, &unplugged)?;
+    drop(archive);
+
+    let archive = store(&first, u64::MAX);
+    assert!(archive.audio(id)?.is_none());
+    archive.process_pending()?;
+    assert_eq!(archive.recent()?[0].status, "queued");
+    assert!(!dir.exists());
+    fs::rename(&unplugged, &dir)?;
+    archive.process_pending()?;
+    assert_eq!(archive.audio(id)?.unwrap().1, "audio/ogg");
+    Ok(())
+}
+
+#[test]
+fn legacy_rows_find_audio_after_the_recording_folder_schema_upgrade() -> Result<()> {
+    let root = TempDir::new()?;
+    let archive = store(&root, u64::MAX);
+    let id = archive.save(
+        archive.start_session("old", "live")?,
+        "one",
+        100,
+        0,
+        &[1; 16],
+    )?;
+    drop(archive);
+    let db = Connection::open(root.path().join("archive.sqlite3"))?;
+    db.execute_batch("ALTER TABLE clips DROP COLUMN recordings_dir; DROP TABLE archive_identity;")?;
+    drop(db);
+
+    let reopened = store(&root, u64::MAX);
+    assert_eq!(
+        reopened.audio(id)?.unwrap().0,
+        root.path().canonicalize()?.join(format!("clips/{id}.wav"))
+    );
+    reopened.process_pending()?;
+    assert_eq!(reopened.audio(id)?.unwrap().1, "audio/ogg");
+    assert_eq!(reopened.recording_stats()?.recording_count, 1);
     Ok(())
 }

@@ -407,8 +407,7 @@ window.a16tTimeline = (() => {
       write(get(".tl-audio-note"), available || live ? "" : expired ? "Recording audio has expired." : "Recording audio unavailable.");
     }
     get(".tl-transcript").hidden = live;
-    const pending = ["pending", "sending"].includes(clip.transcription_status);
-    write(get(".tl-transcript p"), clip.transcript || (pending ? "Awaiting transcription…" : "No transcript available."));
+    write(get(".tl-transcript p"), transcriptForRecording(clip));
   }
 
   function selectMarks(old) {

@@ -23,6 +23,8 @@ A bounded recording queue separates file writes from capture. When it fills, the
 | `GET /` | Static Watchboard |
 | `GET /api/state` | Active profile, source, receiver state, per-channel levels, latest sample and activity times, confirmed live intervals, drop counts, archive errors, and recent recordings |
 | `GET /api/config` | Installed profile IDs and labels, whether switching is managed, and server device and connection metadata |
+| `GET /api/settings` | Effective provider, key-configured indicator, current server recording directory, retention limit in MiB, retained recording count and bytes, and edit availability |
+| `PUT /api/settings` | Apply a partial JSON object with optional `transcription_enabled`, `openai_api_key`, `retention_mib` and `recording_directory`. Returns the updated settings. |
 | `PUT /api/profile` | Accepts a JSON `{"id":"profile-id"}` for managed profile switching |
 | `GET /api/timeline[?end_ms={timestamp}]` | Profile, source, one-hour bounds (`start_ms`, `end_ms`), earliest matching recording start (`earliest_ms`), and all matching transmissions overlapping the hour |
 | `GET /api/channels/{channel}/history` | A selected transmission (`id`) or the newest on this channel, its transcript and status, adjacent recording IDs, and an optional history window (`window=true`) |
@@ -31,6 +33,8 @@ A bounded recording queue separates file writes from capture. When it fills, the
 | `GET /api/clips/{id}/audio` | Playable archived audio, or HTTP 404 when unavailable or expired |
 
 The default bind is loopback. This local HTTP interface includes recorded audio and transcripts and has no authentication. The core library has no dependency on the Watchboard lifecycle. A native client can use this API.
+
+Settings writes require a loopback client connection and a matching browser Origin and Host. The normal editor runs at a loopback URL, including one reached through an SSH tunnel. Operators using an authenticated HTTPS reverse proxy on the same machine can set `A16T_SETTINGS_ORIGIN` to its exact HTTPS origin and preserve the incoming Host. Restrict access to this proxy to trusted operators. A LAN proxy that exposes read-only settings should block `PUT /api/settings` and forward the original Host. Save responses and settings reads use `Cache-Control: no-store`.
 
 Profile discovery reads valid JSON profiles next to the startup profile. Only filenames matching the profile ID are eligible. An optional `--profile-selection PATH` enables profile control for deployments with a receiver supervisor. Rust writes a validated profile ID atomically to that file and returns HTTP 202. The supervisor reads the file and relaunches the receiver with that profile, using the same archive. Clients confirm the change from the subsequent state snapshot. The optional environment variables `A16T_SERVER_HOST`, `A16T_SERVER_ADDRESS` and `A16T_RADIO_DEVICE` supply deployment metadata for the connection panel.
 

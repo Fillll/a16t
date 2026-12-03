@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Watchboard Settings adds live archive usage, a recording folder and size limit, and transcription controls with private OpenAI key entry. Operators can update these while the receiver is running.
+
 The 48-channel Marine VHF profile shares its RF filtering and batches FM processing to reduce receiver load on small hosts while preserving simultaneous reception.
 
 Profile switches save final recordings even when many channels finish together. Queued recordings stay playable while encoding and transcription resume after the switch.

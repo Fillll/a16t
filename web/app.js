@@ -42,6 +42,7 @@ let initialRequestFailed = false;
 let streamReady = false;
 let revision = 0;
 let timelineVisible = false;
+let settingsVisible = false;
 let openedHeader = null;
 let serverConfig = null;
 let loadingServerConfig = false;
@@ -199,7 +200,7 @@ function chooseTimezone(option) {
       // The current page keeps the choice without storage.
     }
     updateClock();
-    if (!timelineVisible && snapshot) {
+    if (!timelineVisible && !settingsVisible && snapshot) {
       renderChannels();
       renderClips();
     }
@@ -292,7 +293,7 @@ function applySnapshot(state) {
   if (state.archive_error) archiveWarning.push(state.archive_error);
   note($("archive-warning"), archiveWarning.join(" · "));
   if (timelineVisible) window.a16tTimeline.update(snapshot);
-  else {
+  else if (!settingsVisible) {
     renderChannels();
     renderClips();
   }
@@ -431,6 +432,20 @@ function updateClip(row, clip) {
   row.button.setAttribute("aria-pressed", String(clip.id === selectedClip));
 }
 
+const transcriptionMessages = {
+  complete: "No speech transcribed.",
+  disabled: "Transcription was off for this recording.",
+  pending: "Awaiting transcription.",
+  sending: "Transcription in progress.",
+  paused: "Transcription paused.",
+  failed: "Transcription failed.",
+  uncertain: "Transcription result unknown."
+};
+
+function transcriptForRecording(clip) {
+  return clip.transcript || transcriptionMessages[clip.transcription_status] || "No transcript available.";
+}
+
 function renderClips() {
   if (!snapshot) return;
   const clips = snapshot.clips;
@@ -466,12 +481,7 @@ function renderClips() {
   setText($("clip-status"), item.status || "");
   setText($("clip-metadata"), [calendarDate(item.start_ms), fmtFreq(item.frequency_hz), item.profile, item.source]
     .filter(Boolean).join(" · "));
-  const transcription = {
-    complete: "No speech transcribed.", disabled: "Transcription disabled for this recording.",
-    pending: "Awaiting transcription.", sending: "Transcription in progress.",
-    paused: "Transcription paused.", failed: "Transcription failed.", uncertain: "Transcription result unknown."
-  };
-  setText($("clip-text"), item.transcript || transcription[item.transcription_status] || "No transcript available.");
+  setText($("clip-text"), transcriptForRecording(item));
 }
 
 function stopListening(message = "") {
@@ -611,22 +621,29 @@ async function refresh() {
 }
 
 function selectView() {
+  closeHeader();
   timelineVisible = location.hash === "#timeline";
+  settingsVisible = location.hash === "#settings";
+  document.body.classList.toggle("settings-page", settingsVisible);
   document.body.classList.toggle("timeline-page", timelineVisible);
-  const title = timelineVisible ? "Timeline" : "Watchboard";
+  const title = settingsVisible ? "Settings" : timelineVisible ? "Timeline" : "Watchboard";
   setText($("title"), title);
   document.title = "A16T · " + title;
-  $("watchboard-view").hidden = timelineVisible;
+  $("watchboard-view").hidden = timelineVisible || settingsVisible;
+  $("settings-view").hidden = !settingsVisible;
   $("timeline-view").hidden = !timelineVisible;
-  for (const name of ["Timeline", "Watchboard"]) {
+  for (const name of ["Timeline", "Watchboard", "Settings"]) {
     const link = $(name.toLowerCase() + "-link");
     if (name === title) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (timelineVisible) {
+  if (settingsVisible) window.a16tSettings.show();
+  else window.a16tSettings.hide();
+  if (timelineVisible || settingsVisible) {
     stopListening();
     $("clip-audio").pause();
-    window.a16tTimeline.show(snapshot);
+    if (timelineVisible) window.a16tTimeline.show(snapshot);
+    else window.a16tTimeline.hide();
   } else {
     window.a16tTimeline.hide();
     if (snapshot) {
@@ -675,7 +692,7 @@ function tick() {
     streamReady = false;
     refresh();
   }
-  if (snapshot && !timelineVisible) renderChannels();
+  if (snapshot && !timelineVisible && !settingsVisible) renderChannels();
 }
 tick();
 setInterval(tick, 1000);

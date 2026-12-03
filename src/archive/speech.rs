@@ -6,6 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[derive(Clone)]
 pub(super) struct Speech {
     pub(super) provider: String,
     pub(super) model: String,
@@ -48,6 +49,12 @@ impl Speech {
         })
     }
 
+    pub(super) fn env_key() -> Option<String> {
+        ["A16T_OPENAI_API_KEY", "OPENAI_API_KEY"]
+            .iter()
+            .find_map(|name| env::var(name).ok().filter(|key| !key.is_empty()))
+    }
+
     pub(super) fn local(&self, wav: &Path, model: &str) -> Result<String> {
         let base = wav.with_extension("transcript");
         let text_path = wav.with_extension("transcript.txt");
@@ -77,15 +84,14 @@ impl Speech {
         &self,
         wav: &'a Path,
         model: &'a str,
+        saved_key: Option<String>,
     ) -> Result<CloudRequest<'a>> {
         ensure!(
             fs::metadata(wav)?.len() <= 25_000_000,
             "clip exceeds the configured cloud upload limit (25 MB)"
         );
-        let key = env::var("A16T_OPENAI_API_KEY")
-            .or_else(|_| env::var("OPENAI_API_KEY"))
-            .ok()
-            .filter(|s| !s.is_empty())
+        let key = saved_key
+            .or_else(Self::env_key)
             .context("OpenAI transcription needs A16T_OPENAI_API_KEY or OPENAI_API_KEY")?;
         ensure!(
             key.bytes().all(|c| c.is_ascii_graphic()),
