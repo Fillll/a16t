@@ -1,4 +1,4 @@
-use super::{Archive, Speech};
+use super::{Archive, Speech, media};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,6 +9,52 @@ use std::{
 
 const MIB: u64 = 1024 * 1024;
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioFormat {
+    OpusCompact,
+    #[default]
+    OpusBalanced,
+    OpusHigh,
+    Wav,
+}
+
+#[derive(Serialize)]
+struct AudioOption {
+    id: AudioFormat,
+    label: &'static str,
+    bitrate: u32,
+    header_bytes: u32,
+}
+
+impl AudioFormat {
+    pub(super) fn opus_kbps(self) -> Option<u16> {
+        match self {
+            Self::OpusCompact => Some(12),
+            Self::OpusBalanced => Some(20),
+            Self::OpusHigh => Some(32),
+            Self::Wav => None,
+        }
+    }
+
+    fn option(self) -> AudioOption {
+        let label = match self {
+            Self::OpusCompact => "Opus · Compact",
+            Self::OpusBalanced => "Opus · Balanced",
+            Self::OpusHigh => "Opus · High",
+            Self::Wav => "WAV · Lossless",
+        };
+        AudioOption {
+            id: self,
+            label,
+            bitrate: self
+                .opus_kbps()
+                .map_or(16_000 * 16, |rate| u32::from(rate) * 1000),
+            header_bytes: if self.opus_kbps().is_some() { 150 } else { 44 },
+        }
+    }
+}
+
 /// Only overrides are persisted; a new archive continues to use its launch options.
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Preferences {
@@ -16,6 +62,8 @@ pub(super) struct Preferences {
     pub(super) openai_api_key: Option<String>,
     retention_mib: Option<u64>,
     pub(super) recording_directory: Option<String>,
+    #[serde(default)]
+    pub(super) audio_format: AudioFormat,
 }
 
 #[derive(Default, Deserialize)]
@@ -25,6 +73,7 @@ pub struct SettingsUpdate {
     pub openai_api_key: Option<String>,
     pub retention_mib: Option<u64>,
     pub recording_directory: Option<String>,
+    pub audio_format: Option<AudioFormat>,
 }
 
 #[derive(Serialize)]
@@ -35,8 +84,10 @@ pub struct WatchboardSettings {
     pub openai_key_configured: bool,
     pub retention_mib: u64,
     pub recording_directory: String,
-    pub recording_count: u64,
-    pub recording_bytes: u64,
+    pub audio_format: AudioFormat,
+    audio_formats: [AudioOption; 4],
+    #[serde(flatten)]
+    pub recordings: super::RecordingStats,
 }
 
 impl Preferences {
@@ -46,16 +97,6 @@ impl Preferences {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).context("open Watchboard settings"),
         }
-    }
-
-    fn persist(&self, path: &Path) -> Result<()> {
-        let directory = path.parent().context("settings directory missing")?;
-        // NamedTempFile is private (0600 on Unix), including before the atomic rename.
-        let mut staged = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(staged.as_file_mut(), self)?;
-        staged.as_file().sync_all()?;
-        staged.persist(path)?;
-        Ok(())
     }
 
     pub(super) fn speech(&self, initial: &Speech) -> Speech {
@@ -112,14 +153,25 @@ impl Archive {
                 .recording_directory
                 .clone()
                 .unwrap_or_else(|| self.default_recording_directory()),
-            recording_count: stats.recording_count,
-            recording_bytes: stats.recording_bytes,
+            audio_format: settings.audio_format,
+            audio_formats: [
+                AudioFormat::OpusCompact,
+                AudioFormat::OpusBalanced,
+                AudioFormat::OpusHigh,
+                AudioFormat::Wav,
+            ]
+            .map(AudioFormat::option),
+            recordings: stats,
         })
     }
 
     pub fn update_settings(&self, request: SettingsUpdate) -> Result<()> {
-        let mut current = self.preferences()?;
-        let mut next = current.clone();
+        let _update = self
+            .0
+            .settings_update
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Settings unavailable"))?;
+        let mut next = self.preferences()?.clone();
         if let Some(key) = request.openai_api_key.filter(|s| !s.is_empty()) {
             ensure!(
                 key.len() <= 2048 && key.bytes().all(|c| c.is_ascii_graphic()),
@@ -146,25 +198,38 @@ impl Archive {
             );
             next.retention_mib = Some(mib);
         }
-        if let Some(directory) = request.recording_directory {
-            let path = self.prepare_recording_directory(&directory)?;
-            next.recording_directory = (path != self.default_recording_directory()).then_some(path);
+        if let Some(format) = request.audio_format {
+            next.audio_format = format;
         }
-        next.persist(&self.0.settings_path)
-            .context("Could not save Watchboard settings.")?;
+        if let Some(directory) = request.recording_directory {
+            let _worker = self
+                .0
+                .worker
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Archive worker unavailable"))?;
+            let active = self.recording_directory()?;
+            self.reconcile_move(&active, false)?;
+            let path = self.prepare_recording_directory(&directory)?;
+            let target = Path::new(&path);
+            if target != active {
+                next.recording_directory =
+                    (path != self.default_recording_directory()).then(|| path.clone());
+                return self
+                    .move_recordings(target, vec![active], false, || self.save_settings(next));
+            }
+        }
+        self.save_settings(next)
+    }
+
+    fn save_settings(&self, next: Preferences) -> Result<()> {
+        let path = &self.0.settings_path;
+        let directory = path.parent().context("Missing settings directory")?;
+        let mut current = self.preferences()?;
+        media::replace_json(path, directory, &next)
+            .context("Could not save Watchboard settings")?;
         *current = next;
         self.0.settings_changed.store(true, Ordering::Release);
-        // After the rename readers must see the new settings even if directory sync fails.
-        #[cfg(unix)]
-        fs::File::open(
-            self.0
-                .settings_path
-                .parent()
-                .context("settings directory missing")?,
-        )?
-        .sync_all()
-        .context("Settings applied, but syncing the archive directory failed.")?;
-        Ok(())
+        media::sync_dir(directory)
     }
 
     pub(super) fn apply_settings_to_archive(&self) -> Result<()> {

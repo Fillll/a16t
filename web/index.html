@@ -6,16 +6,16 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#101718">
   <title>A16T · Watchboard</title>
-  <link rel="icon" type="image/svg+xml" sizes="any" href="/a16t-mark.svg">
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/timeline.css">
-  <script src="/timeline.js" defer></script>
-  <script src="/settings.js" defer></script>
-  <script src="/app.js" defer></script>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="a16t-mark.svg?v=__ASSET_VERSION__">
+  <link rel="stylesheet" href="styles.css?v=__ASSET_VERSION__">
+  <link rel="stylesheet" href="timeline.css?v=__ASSET_VERSION__">
+  <script src="timeline.js?v=__ASSET_VERSION__" defer></script>
+  <script src="settings.js?v=__ASSET_VERSION__" defer></script>
+  <script src="app.js?v=__ASSET_VERSION__" defer></script>
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><img src="/a16t-mark.svg" width="32" height="32" alt="">A16T</div>
+    <div class="brand"><img src="a16t-mark.svg?v=__ASSET_VERSION__" width="32" height="32" alt="">A16T</div>
     <nav class="view-nav" aria-label="Monitor views">
       <a href="#watchboard" id="watchboard-link" aria-current="page">Watchboard</a>
       <a href="#timeline" id="timeline-link">Timeline</a>
@@ -101,12 +101,13 @@
       </section>
     </div>
     <section id="timeline-view" aria-labelledby="title" hidden></section>
-    <section id="settings-view" data-editor-url="" aria-labelledby="title" hidden>
+    <section id="settings-view" data-editor-url="__SETTINGS_EDITOR__" aria-labelledby="title" hidden>
       <aside class="settings-usage" aria-labelledby="usage-title">
         <h2 id="usage-title">Recording archive</h2>
         <dl>
           <div><dt>Recordings on disk</dt><dd id="settings-count">—</dd></div>
           <div><dt>Audio on disk</dt><dd id="settings-bytes">—</dd></div>
+          <div><dt>Recorded audio</dt><dd id="settings-duration">—</dd></div>
         </dl>
         <meter id="settings-meter" min="0" max="100" value="0" aria-label="Storage limit used" hidden></meter>
         <p class="setting-help" id="settings-usage-limit"></p>
@@ -114,7 +115,7 @@
       <form id="settings-form">
         <div class="settings-access" id="settings-access" hidden>
           <p id="settings-access-note"></p>
-          <a id="settings-editor-link" hidden>Edit settings on this Mac <span aria-hidden="true">↗</span></a>
+          <a id="settings-editor-link" hidden>Open editable Settings on this Mac <span aria-hidden="true">↗</span></a>
         </div>
         <fieldset id="settings-fields" disabled>
           <legend class="sr-only">Receiver settings</legend>
@@ -143,13 +144,24 @@
             <div class="settings-field">
               <label for="settings-directory">Recordings folder</label>
               <input type="text" id="settings-directory" required spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="settings-directory-note">
-              <p class="setting-help" id="settings-directory-note">Enter an absolute path on the receiver. Earlier recordings stay in their original folders.</p>
+              <p class="setting-help" id="settings-directory-note">Changing the absolute path on the receiver moves all retained recordings to that folder.</p>
             </div>
             <div class="settings-field">
               <label for="settings-retention">Archive size limit</label>
               <div class="settings-number"><input id="settings-retention" type="number" min="0" step="1" required aria-describedby="settings-retention-note"><span>MiB</span></div>
               <p class="setting-help" id="settings-retention-note">The oldest audio expires first. Recording history and transcripts are kept.</p>
             </div>
+            <div class="settings-field">
+              <label for="settings-format">Audio quality</label>
+              <select id="settings-format" aria-describedby="settings-format-note"></select>
+              <p class="setting-help" id="settings-format-note">Applies to new recordings. Existing audio keeps its original quality.</p>
+            </div>
+            <table class="settings-estimates">
+              <caption>Estimated audio at this size limit</caption>
+              <thead><tr><th scope="col">Format</th><th scope="col">Bitrate</th><th scope="col">Audio time</th></tr></thead>
+              <tbody id="settings-estimates"></tbody>
+            </table>
+            <p class="setting-help" id="settings-estimate-note">Estimates use the target bitrate and a typical clip length. Actual Opus sizes vary with the signal.</p>
           </section>
           <div class="settings-actions">
             <button class="listen-button" type="submit" id="settings-save" disabled>Save changes</button>

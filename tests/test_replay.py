@@ -67,9 +67,21 @@ class ReplayTest(unittest.TestCase):
                     settings = json.load(response)
                     self.assertTrue(settings["settings_editable"])
                     self.assertFalse(settings["transcription_enabled"])
+                self.assertEqual(settings["audio_format"], "opus_balanced")
+                self.assertEqual(
+                    [choice["bitrate"] for choice in settings["audio_formats"]],
+                    [12_000, 20_000, 32_000, 256_000],
+                )
+                with HTTP.open(base, timeout=4) as response:
+                    self.assertEqual(response.headers["Cache-Control"], "no-cache")
+                    html = response.read().decode()
+                asset = re.search(r'src="(app[.]js[?]v=[0-9a-f]+)"', html)
+                self.assertIsNotNone(asset)
+                with HTTP.open(base + "/" + asset[1], timeout=4) as response:
+                    self.assertIn(b"settingsVisible", response.read())
                 key = "synthetic-test-key"
                 body = json.dumps({"openai_api_key": key, "recording_directory": destination,
-                                   "retention_mib": 32}).encode()
+                                   "retention_mib": 32, "audio_format": "opus_high"}).encode()
                 headers = {"Content-Type": "application/json", "Origin": base}
                 request = Request(url, data=body, headers=headers, method="PUT")
                 with HTTP.open(request, timeout=4) as response:
@@ -86,6 +98,7 @@ class ReplayTest(unittest.TestCase):
                 with HTTP.open(base + "/api/settings", timeout=4) as response:
                     settings = json.load(response)
                     self.assertEqual(settings["retention_mib"], 32)
+                    self.assertEqual(settings["audio_format"], "opus_high")
                     self.assertEqual(settings["recording_directory"], destination)
                     self.assertTrue(settings["openai_key_configured"])
                     self.assertFalse(settings["transcription_enabled"])

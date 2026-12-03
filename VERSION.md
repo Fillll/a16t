@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Settings moves the entire audio archive when its folder changes and lets operators choose an audio quality. Storage estimates compare Opus and WAV at the configured limit.
+
+Watchboard assets are versioned so browser caches load the scripts that match the active screen.
+
 Watchboard Settings adds live archive usage, a recording folder and size limit, and transcription controls with private OpenAI key entry. Operators can update these while the receiver is running.
 
 The 48-channel Marine VHF profile shares its RF filtering and batches FM processing to reduce receiver load on small hosts while preserving simultaneous reception.

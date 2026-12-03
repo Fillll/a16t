@@ -4,7 +4,7 @@ pub use locations::RecordingStats;
 mod settings;
 mod speech;
 
-pub use settings::{SettingsUpdate, WatchboardSettings};
+pub use settings::{AudioFormat, SettingsUpdate, WatchboardSettings};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -13,7 +13,7 @@ use std::{
     fs::{self, File},
     path::PathBuf,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, RwLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -31,6 +31,8 @@ struct Inner {
     budget: u64,
     speech: Speech,
     settings: Mutex<settings::Preferences>,
+    settings_update: Mutex<()>,
+    recording_io: RwLock<()>,
     settings_path: PathBuf,
     settings_changed: AtomicBool,
     worker: Mutex<()>,
@@ -138,7 +140,6 @@ impl Archive {
         lock.try_lock()
             .context("lock archive (another A16T process may already be using it)")?;
         let dir = root.join("clips");
-        directories.create(&dir)?;
         let db_path = root.join("archive.sqlite3");
         #[cfg(unix)]
         {
@@ -177,6 +178,20 @@ impl Archive {
         )?;
         let settings_path = root.join("watchboard-settings.json");
         let preferences = settings::Preferences::load(&settings_path)?;
+        if preferences.recording_directory.is_none() {
+            directories.create(&dir)?;
+        }
+        let has_format: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('clips') WHERE name='opus_kbps')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_format {
+            db.execute(
+                "ALTER TABLE clips ADD COLUMN opus_kbps INTEGER DEFAULT 20",
+                [],
+            )?;
+        }
         let archive_token = locations::initialize(&db)?;
         let store = Self(Arc::new(Inner {
             archive_token,
@@ -186,11 +201,14 @@ impl Archive {
             budget,
             speech,
             settings: Mutex::new(preferences),
+            settings_update: Mutex::new(()),
+            recording_io: RwLock::new(()),
             settings_path,
             settings_changed: AtomicBool::new(false),
             worker: Mutex::new(()),
             _lock: ArchiveLock(lock),
         }));
+        store.recover_locations()?;
         store.recover()?;
         store.prune()?;
         Ok(store)
@@ -226,14 +244,19 @@ impl Archive {
         samples: &[i16],
     ) -> Result<i64> {
         ensure!(!samples.is_empty(), "cannot save an empty clip");
+        let _recording_io = self
+            .0
+            .recording_io
+            .read()
+            .map_err(|_| anyhow::anyhow!("Recording folder unavailable"))?;
         let id = {
             let preferences = self.preferences()?;
             let speech = preferences.speech(&self.0.speech);
             let db = self.db()?;
-            db.execute("INSERT INTO clips(session_id,channel,frequency_hz,start_ms,samples,keep_wav,provider,model,transcription_status,recordings_dir)
+            db.execute("INSERT INTO clips(session_id,channel,frequency_hz,start_ms,samples,keep_wav,provider,model,transcription_status,opus_kbps)
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![session,channel,frequency_hz,start_ms,samples.len(),self.0.keep_wav,speech.provider,speech.model,
-                    if speech.provider == "none" { "disabled" } else { "pending" }, preferences.recording_directory])?;
+                    if speech.provider == "none" { "disabled" } else { "pending" }, preferences.audio_format.opus_kbps()])?;
             db.last_insert_rowid()
         };
 
@@ -323,6 +346,7 @@ impl Archive {
             .worker
             .lock()
             .map_err(|_| anyhow::anyhow!("archive worker lock poisoned"))?;
+        self.reconcile_move(&self.recording_directory()?, false)?;
         if self.0.settings_changed.swap(false, Ordering::AcqRel)
             && let Err(error) = self.apply_settings_to_archive()
         {
@@ -345,21 +369,26 @@ impl Archive {
         };
         let wav = files.path("wav");
         let opus = files.path("opus");
-        let (provider, model, state, keep_wav): (String, String, String, bool) =
-            self.db()?.query_row(
-                "SELECT provider,model,transcription_status,keep_wav FROM clips WHERE id=?1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
+        let (provider, model, state, keep_wav, opus_kbps): (
+            String,
+            String,
+            String,
+            bool,
+            Option<u16>,
+        ) = self.db()?.query_row(
+            "SELECT provider,model,transcription_status,keep_wav,opus_kbps FROM clips WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
         let state = if state == "pending" {
             self.transcribe(id, &provider, &model, &wav)?
         } else {
             state
         };
-        if !opus.is_file() {
+        if let Some(kbps) = opus_kbps.filter(|_| !opus.is_file()) {
             let part = files.path("opus.part");
             if let Err(error) =
-                media::encode(&wav, &part).and_then(|()| media::publish(&part, &opus))
+                media::encode(&wav, &part, kbps).and_then(|()| media::publish(&part, &opus))
             {
                 media::remove(&part)?;
                 let size = media::size(&wav)?;
@@ -370,7 +399,8 @@ impl Archive {
                 return Ok(());
             }
         }
-        let remove_wav = !keep_wav && matches!(state.as_str(), "complete" | "disabled");
+        let remove_wav =
+            opus_kbps.is_some() && !keep_wav && matches!(state.as_str(), "complete" | "disabled");
         let bytes = media::size(&opus)? + if remove_wav { 0 } else { media::size(&wav)? };
         self.db()?.execute(
             "UPDATE clips SET status='ready',retained_bytes=?2,
@@ -720,12 +750,17 @@ impl Archive {
             .optional()?)
     }
 
-    pub fn audio(&self, id: i64) -> Result<Option<(PathBuf, &'static str)>> {
-        let dir: Option<Option<String>> = self.db()?.query_row(
-            "SELECT recordings_dir FROM clips WHERE id=?1 AND status IN ('queued','ready','failed')",
-            [id], |row| row.get(0)
-        ).optional()?;
-        if let Some(files) = dir.and_then(|dir| self.files_in(id, dir.as_deref())) {
+    fn audio_path(&self, id: i64) -> Result<Option<(PathBuf, &'static str)>> {
+        let playable = self
+            .db()?
+            .query_row(
+                "SELECT 1 FROM clips WHERE id=?1 AND status IN ('queued','ready','failed')",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if playable && let Some(files) = self.clip_files(id)? {
             for (ext, mime) in [("opus", "audio/ogg"), ("wav", "audio/wav")] {
                 let path = files.path(ext);
                 if path.is_file() {
@@ -734,6 +769,32 @@ impl Archive {
             }
         }
         Ok(None)
+    }
+
+    pub fn audio(&self, id: i64) -> Result<Option<(PathBuf, &'static str)>> {
+        let _recording_io = self
+            .0
+            .recording_io
+            .read()
+            .map_err(|_| anyhow::anyhow!("Recording folder unavailable"))?;
+        self.audio_path(id)
+    }
+
+    /// Open under the move lock so playback can finish across an archive cutover.
+    pub fn open_audio(&self, id: i64) -> Result<Option<(File, &'static str)>> {
+        let _recording_io = self
+            .0
+            .recording_io
+            .read()
+            .map_err(|_| anyhow::anyhow!("Recording folder unavailable"))?;
+        let Some((path, mime)) = self.audio_path(id)? else {
+            return Ok(None);
+        };
+        match File::open(path) {
+            Ok(file) => Ok(Some((file, mime))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 

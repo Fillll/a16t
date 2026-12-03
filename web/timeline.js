@@ -399,7 +399,7 @@ window.a16tTimeline = (() => {
     write(meta, `${date(clip.start_ms)}\n${timeLabel(clip)}\n${duration.toFixed(2)} s`);
     const available = !live && ["queued", "ready", "failed"].includes(clip.status);
     player.hidden = !available;
-    const path = "/api/clips/" + encodeURIComponent(clip.id) + "/audio";
+    const path = "api/clips/" + encodeURIComponent(clip.id) + "/audio";
     if (!available || player.getAttribute("src") !== path) {
       clearPlayer();
       if (available) player.src = path;
@@ -536,7 +536,7 @@ window.a16tTimeline = (() => {
   }
 
   async function fetchHistory(channel, id, signal) {
-    const path = "/api/channels/" + encodeURIComponent(channel) + "/history";
+    const path = "api/channels/" + encodeURIComponent(channel) + "/history";
     const query = new URLSearchParams({window: "true"});
     if (id !== null) query.set("id", id);
     const response = await fetch(path + "?" + query, {signal, cache: "no-store"});
@@ -801,7 +801,7 @@ window.a16tTimeline = (() => {
     const timeout = setTimeout(() => controller.abort(), 6000);
     try {
       const query = end === null ? "" : "?end_ms=" + end;
-      const response = await fetch("/api/timeline" + query, {signal: controller.signal, cache: "no-store"});
+      const response = await fetch("api/timeline" + query, {signal: controller.signal, cache: "no-store"});
       if (!response.ok) throw Error("Timeline unavailable");
       const payload = await response.json();
       if (request !== controller) return;

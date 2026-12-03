@@ -200,7 +200,16 @@ input[type=search] { border: 1px solid var(--line); border-radius: 3px; backgrou
 .settings-switch input:checked ~ .switch-track::before { transform: translateX(15px); background: #163026; }
 .settings-switch input:focus-visible ~ .switch-track { outline: 2px solid var(--accent); outline-offset: 3px; }
 .settings-field { display: grid; gap: 6px; margin-top: 18px; }
-.settings-section input:not([type=checkbox]) { min-width: 0; width: 100%; min-height: 39px; border: 1px solid #455756; border-radius: 4px; padding: 8px 11px; background: var(--surface); font: 13px/1.5 var(--mono); }
+.settings-section input:not([type=checkbox]), .settings-section select { min-width: 0; width: 100%; min-height: 39px; border: 1px solid #455756; border-radius: 4px; padding: 8px 11px; background: var(--surface); font: 13px/1.5 var(--mono); }
+.settings-section select { color: var(--text); }
+.settings-estimates { border-collapse: collapse; width: 100%; margin-block: 18px 8px; font: 13px/1.4 var(--sans); }
+.settings-estimates caption { text-align: start; color: var(--soft); margin-bottom: 7px; }
+.settings-estimates th, .settings-estimates td { text-align: start; padding: 8px 8px; border-bottom: 1px solid var(--line); }
+.settings-estimates thead th { color: var(--soft); font-weight: 500; }
+.settings-estimates tbody th { font-weight: 550; }
+.settings-estimates td { white-space: nowrap; font-family: var(--mono); }
+.settings-estimates th:last-child, .settings-estimates td:last-child { text-align: end; }
+.settings-estimates tr[data-selected=true] { background: var(--selection); color: var(--accent); }
 .settings-section input::placeholder { color: var(--soft); }
 .settings-number { position: relative; width: 155px; }
 .settings-section .settings-number input { padding-inline-end: 48px; }
@@ -224,15 +233,15 @@ input[type=search] { border: 1px solid var(--line); border-radius: 3px; backgrou
 @media (max-width: 760px) {
   #settings-view { display: flex; flex-direction: column; gap: 23px; padding-block: 18px; }
   .settings-usage { width: 100%; border: 0; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
-  .settings-usage dl { grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 12px; }
-  .settings-usage dd { font-size: 24px; }
+  .settings-usage dl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-block: 12px; }
+  .settings-usage dd { font-size: clamp(16px, 4vw, 24px); }
   #settings-link { min-width: 28px; }
 }
 @media (max-width: 620px) {
   .settings-page .view-nav { grid-area: 2 / 1 / 3 / 4; }
   .settings-page .mast-clock { display: block; }
   .settings-page .mast-clock #clock { padding-inline-start: 10px; }
-  #settings-form input:not([type=checkbox]) { font-size: 16px; min-height: 44px; }
+  #settings-form input:not([type=checkbox]), #settings-form select { font-size: 16px; min-height: 44px; }
   .setting-text-button, .settings-section .settings-switch, #settings-link { min-height: 44px; }
 }
 @media (max-width: 360px) { .settings-page .mast-connection { display: none; } }

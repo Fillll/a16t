@@ -131,7 +131,7 @@ async function selectProfile(id, label) {
   if (openedHeader?.panel === $("profile-panel")) openedHeader.panel.focus();
   renderProfileOptions();
   try {
-    const response = await fetch("/api/profile", {
+    const response = await fetch("api/profile", {
       method: "PUT",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({id}),
@@ -170,7 +170,7 @@ async function loadServerConfig() {
   renderProfileOptions();
   loadingServerConfig = true;
   try {
-    const response = await fetch("/api/config", {cache: "no-store", signal: AbortSignal.timeout(4000)});
+    const response = await fetch("api/config", {cache: "no-store", signal: AbortSignal.timeout(4000)});
     if (!response.ok) throw Error("Server configuration unavailable");
     serverConfig = await response.json();
     if (!Array.isArray(serverConfig?.profiles)) {
@@ -463,7 +463,7 @@ function renderClips() {
     }
     return;
   }
-  const path = "/api/clips/" + encodeURIComponent(item.id) + "/audio";
+  const path = "api/clips/" + encodeURIComponent(item.id) + "/audio";
   const available = !["expiring", "expired", "incomplete", "recording"].includes(item.status);
   player.hidden = !available;
   if (!available && player.hasAttribute("src")) {
@@ -500,7 +500,7 @@ function stopListening(message = "") {
 // they arrive. Waiting for a media element to buffer an unbounded WAV can delay
 // playback beyond the length of a short transmission.
 async function playMonitor(id, player) {
-  const response = await fetch("/api/listen/" + encodeURIComponent(id), {signal: player.abort.signal});
+  const response = await fetch("api/listen/" + encodeURIComponent(id), {signal: player.abort.signal});
   if (!response.ok || !response.body) throw Error("The receiver is not delivering audio.");
   const reader = response.body.getReader();
   let headerRead = false;
@@ -603,7 +603,7 @@ async function refresh() {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 4000);
   try {
-    const response = await fetch("/api/state", {cache: "no-store", signal: abort.signal});
+    const response = await fetch("api/state", {cache: "no-store", signal: abort.signal});
     if (!response.ok) throw Error("Receiver unavailable");
     const state = await response.json();
     if (before === revision) applySnapshot(state);
@@ -665,7 +665,7 @@ $("clip-audio").addEventListener("play", () => {
   if (liveChannel !== null) stopListening();
 });
 if ("EventSource" in window) {
-  const events = new EventSource("/events");
+  const events = new EventSource("events");
   const receive = event => {
     try {
       streamReady = true;

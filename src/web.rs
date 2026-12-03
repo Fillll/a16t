@@ -14,7 +14,14 @@ use axum::{
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, convert::Infallible, time::Duration};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Read,
+    sync::OnceLock,
+    time::Duration,
+};
 use tokio::sync::broadcast::error::RecvError;
 
 async fn snapshot(app: &App) -> Result<Value, String> {
@@ -253,15 +260,17 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
     }).keep_alive(KeepAlive::default())
 }
 async fn clip(State(app): State<App>, Path(id): Path<i64>) -> Response {
-    let resource = tokio::task::spawn_blocking(move || app.archive.audio(id)).await;
+    let resource = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let Some((mut file, mime)) = app.archive.open_audio(id)? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(Some((bytes, mime)))
+    })
+    .await;
     match resource {
-        Ok(Ok(Some((path, mime)))) => match tokio::fs::read(path).await {
-            Ok(bytes) => ([(header::CONTENT_TYPE, mime)], bytes).into_response(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                StatusCode::NOT_FOUND.into_response()
-            }
-            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        },
+        Ok(Ok(Some((bytes, mime)))) => ([(header::CONTENT_TYPE, mime)], bytes).into_response(),
         Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -303,66 +312,73 @@ async fn listen(State(app): State<App>, Path(channel): Path<String>) -> Response
     )
         .into_response()
 }
+const ASSETS: &[(&str, &str, &str)] = &[
+    (
+        "/a16t-mark.svg",
+        "image/svg+xml",
+        include_str!("../web/a16t-mark.svg"),
+    ),
+    ("/app.js", "text/javascript", include_str!("../web/app.js")),
+    (
+        "/settings.js",
+        "text/javascript",
+        include_str!("../web/settings.js"),
+    ),
+    (
+        "/timeline.js",
+        "text/javascript",
+        include_str!("../web/timeline.js"),
+    ),
+    ("/styles.css", "text/css", include_str!("../web/styles.css")),
+    (
+        "/timeline.css",
+        "text/css",
+        include_str!("../web/timeline.css"),
+    ),
+];
+
+fn watchboard_html() -> &'static str {
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| {
+        let mut hash = DefaultHasher::new();
+        ASSETS.hash(&mut hash);
+        let editor = std::env::var("A16T_SETTINGS_EDITOR_PORT")
+            .ok()
+            .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
+            .map(|port| format!("http://127.0.0.1:{port}/#settings"))
+            .unwrap_or_default();
+        include_str!("../web/index.html")
+            .replace("__ASSET_VERSION__", &format!("{:016x}", hash.finish()))
+            .replace("__SETTINGS_EDITOR__", &editor)
+    })
+}
+
+async fn watchboard_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-cache")],
+        Html(watchboard_html()),
+    )
+}
+
 pub fn router(app: App) -> Router {
-    Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../web/index.html")) }),
-        )
-        .route(
-            "/a16t-mark.svg",
-            get(|| async {
+    let mut router = Router::new()
+        .route("/", get(watchboard_page))
+        .route("/index.html", get(watchboard_page));
+    for &(path, mime, content) in ASSETS {
+        router = router.route(
+            path,
+            get(move || async move {
                 (
-                    [(header::CONTENT_TYPE, "image/svg+xml")],
-                    include_str!("../web/a16t-mark.svg"),
+                    [
+                        (header::CONTENT_TYPE, mime),
+                        (header::CACHE_CONTROL, "no-cache"),
+                    ],
+                    content,
                 )
             }),
-        )
-        .route(
-            "/app.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/styles.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../web/styles.css"),
-                )
-            }),
-        )
-        .route(
-            "/timeline.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/timeline.js"),
-                )
-            }),
-        )
-        .route(
-            "/timeline.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../web/timeline.css"),
-                )
-            }),
-        )
-        .route(
-            "/settings.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/settings.js"),
-                )
-            }),
-        )
+        );
+    }
+    router
         .route(
             "/api/settings",
             get(crate::web_settings::read)

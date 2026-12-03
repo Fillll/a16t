@@ -7,6 +7,7 @@ window.a16tSettings = (() => {
   const key = get("api-key");
   const folder = get("directory");
   const limit = get("retention");
+  const format = get("format");
   const form = get("form");
   let current = null;
   let editingKey = false;
@@ -24,6 +25,37 @@ window.a16tSettings = (() => {
     return bytes.toLocaleString(undefined, {maximumFractionDigits: unit ? 1 : 0}) + " " + units[unit];
   }
 
+  function audioTime(seconds) {
+    if (seconds > 0 && seconds < 60) return "<1 min";
+    const minutes = Math.round(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    if (!hours) return minutes + " min";
+    const remaining = minutes % 60;
+    return hours.toLocaleString() + " h" + (remaining ? " " + remaining + " min" : "");
+  }
+
+  function estimates() {
+    const budget = limit.valueAsNumber * 1048576;
+    const average = current.recording_count && current.recording_duration_ms
+      ? current.recording_duration_ms / current.recording_count / 1000
+      : 10;
+    const rows = current.audio_formats.map(option => {
+      const bytesPerSecond = option.bitrate / 8 + option.header_bytes / average;
+      const row = document.createElement("tr");
+      row.dataset.selected = String(option.id === format.value);
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = option.label;
+      const rate = document.createElement("td");
+      rate.textContent = option.bitrate / 1000 + " kb/s";
+      const estimate = document.createElement("td");
+      estimate.textContent = Number.isFinite(budget) && budget >= 0 ? audioTime(budget / bytesPerSecond) : "—";
+      row.append(name, rate, estimate);
+      return row;
+    });
+    get("estimates").replaceChildren(...rows);
+  }
+
   function feedback(message, error = false) {
     get("feedback").textContent = message;
     get("feedback").dataset.error = String(error);
@@ -32,6 +64,7 @@ window.a16tSettings = (() => {
   function usage(data) {
     get("count").textContent = data.recording_count.toLocaleString();
     get("bytes").textContent = size(data.recording_bytes);
+    get("duration").textContent = audioTime(data.recording_duration_ms / 1000);
     const budget = data.retention_mib * 1048576;
     const meter = get("meter");
     meter.hidden = !budget;
@@ -49,6 +82,7 @@ window.a16tSettings = (() => {
     }
     if (folder.value.trim() !== current.recording_directory) result.recording_directory = folder.value.trim();
     if (limit.valueAsNumber !== current.retention_mib) result.retention_mib = limit.valueAsNumber;
+    if (format.value !== current.audio_format) result.audio_format = format.value;
     return result;
   }
 
@@ -66,7 +100,10 @@ window.a16tSettings = (() => {
     key.disabled = key.hidden;
     key.required = enabled.checked && !configured && !local && editable;
     get("replace-key").hidden = !editable;
-    get("key-note").textContent = !editable && !configured ? "No key configured." : "";
+    get("key-note").textContent = !configured && !local
+      ? editable ? "An OpenAI API key is required to enable transcription." : "No key configured."
+      : "";
+    estimates();
     const dirty = Object.keys(changes()).length > 0;
     get("save").disabled = !dirty || saving;
     get("reset").hidden = (!dirty && !editingKey) || saving;
@@ -78,6 +115,9 @@ window.a16tSettings = (() => {
     enabled.checked = data.transcription_enabled;
     folder.value = data.recording_directory;
     limit.value = data.retention_mib;
+    format.replaceChildren(...data.audio_formats.map(option =>
+      new Option(option.label, option.id)));
+    format.value = data.audio_format;
     key.value = "";
     editingKey = false;
     get("fields").disabled = !data.settings_editable;
@@ -87,7 +127,7 @@ window.a16tSettings = (() => {
     editor.hidden = !url;
     if (url) editor.href = url;
     get("access-note").textContent = url
-      ? "Viewing receiver settings over the LAN. Use the SSH connection to make changes."
+      ? "Open the SSH-connected editor to change transcription or storage."
       : "Settings are read-only at this address. Open the receiver’s local dashboard to make changes.";
     usage(data);
     update();
@@ -109,7 +149,9 @@ window.a16tSettings = (() => {
       if (visit !== id || saving || !current) return;
       current.recording_bytes = data.recording_bytes;
       current.recording_count = data.recording_count;
+      current.recording_duration_ms = data.recording_duration_ms;
       usage(data);
+      estimates();
     } catch {
       // Keep the last successful usage figures while the receiver reconnects.
     }
@@ -168,14 +210,18 @@ window.a16tSettings = (() => {
     const id = visit;
     saving = true;
     get("fields").disabled = true;
-    feedback("Saving settings…");
+    const moving = body.recording_directory !== undefined;
+    feedback(moving ? "Moving recordings to the selected folder…" : "Saving settings…");
     try {
       const data = await request({
-        method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(moving ? 30 * 60 * 1000 : 12000)
       });
       if (visit !== id) return;
       fill(data);
-      feedback("Settings saved.");
+      feedback(moving ? "Recordings moved and settings saved." : "Settings saved.");
     } catch (error) {
       if (visit !== id) return;
       feedback("Could not save settings. " + error.message, true);

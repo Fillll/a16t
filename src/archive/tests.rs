@@ -503,7 +503,7 @@ fn headless_results_scope_errors_to_the_session_after_retention() -> Result<()> 
 }
 
 #[test]
-fn recordings_keep_their_destinations_across_switches_recovery_and_retention() -> Result<()> {
+fn recordings_move_with_the_archive_and_remain_playable_after_restart() -> Result<()> {
     let root = TempDir::new()?;
     let mount = TempDir::new()?;
     let custom = mount.path().join("marine");
@@ -514,7 +514,11 @@ fn recordings_keep_their_destinations_across_switches_recovery_and_retention() -
         recording_directory: Some(path.to_str().unwrap().into()),
         ..Default::default()
     };
+    let old_path = archive.file(old, "wav");
+    let (open_file, _) = archive.open_audio(old)?.unwrap();
     archive.update_settings(select(&custom))?;
+    assert!(!old_path.exists());
+    assert_eq!(open_file.metadata()?.len(), 76);
     let recent = archive.save(session, "one", 100, 200, &[0; 100])?;
     let stats = archive.recording_stats()?;
     assert_eq!(
@@ -523,7 +527,7 @@ fn recordings_keep_their_destinations_across_switches_recovery_and_retention() -
     );
     assert_eq!(
         archive.audio(old)?.unwrap().0,
-        root.path().canonicalize()?.join(format!("clips/{old}.wav"))
+        custom.canonicalize()?.join(format!("{old}.wav"))
     );
     let custom = custom.canonicalize()?;
     assert_eq!(
@@ -615,7 +619,7 @@ fn legacy_rows_find_audio_after_the_recording_folder_schema_upgrade() -> Result<
     )?;
     drop(archive);
     let db = Connection::open(root.path().join("archive.sqlite3"))?;
-    db.execute_batch("ALTER TABLE clips DROP COLUMN recordings_dir; DROP TABLE archive_identity;")?;
+    db.execute_batch("ALTER TABLE clips DROP COLUMN opus_kbps; DROP TABLE archive_identity;")?;
     drop(db);
 
     let reopened = store(&root, u64::MAX);
@@ -626,5 +630,76 @@ fn legacy_rows_find_audio_after_the_recording_folder_schema_upgrade() -> Result<
     reopened.process_pending()?;
     assert_eq!(reopened.audio(id)?.unwrap().1, "audio/ogg");
     assert_eq!(reopened.recording_stats()?.recording_count, 1);
+    Ok(())
+}
+
+#[test]
+fn upgrading_migrates_a_split_archive_to_its_selected_directory() -> Result<()> {
+    let root = TempDir::new()?;
+    let volume = TempDir::new()?;
+    let archive = store(&root, u64::MAX);
+    let session = archive.start_session("test", "live")?;
+    let old = archive.save(session, "test", 100, 1, &[8; 16])?;
+    let new = archive.save(session, "test", 100, 2, &[9; 16])?;
+    let old_path = archive.file(old, "wav");
+    let target =
+        archive.prepare_recording_directory(volume.path().join("selected").to_str().unwrap())?;
+    {
+        let db = archive.db()?;
+        db.execute_batch("ALTER TABLE clips ADD COLUMN recordings_dir TEXT")?;
+        db.execute(
+            "UPDATE clips SET recordings_dir=?1 WHERE id=?2",
+            (&target, new),
+        )?;
+    }
+    fs::rename(
+        archive.file(new, "wav"),
+        PathBuf::from(&target).join(format!("{new}.wav")),
+    )?;
+    media::write_json(
+        &archive.0.settings_path,
+        &serde_json::json!({"recording_directory":target}),
+    )?;
+    drop(archive);
+
+    let archive = store(&root, u64::MAX);
+    assert!(!old_path.exists());
+    assert_eq!(
+        archive.audio(old)?.unwrap().0.parent().unwrap().to_str(),
+        Some(target.as_str())
+    );
+    assert_eq!(
+        archive.audio(new)?.unwrap().0.parent().unwrap().to_str(),
+        Some(target.as_str())
+    );
+    assert_eq!(archive.recording_stats()?.recording_count, 2);
+    let columns: i64 = archive.db()?.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('clips') WHERE name='recordings_dir'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(columns, 0);
+    Ok(())
+}
+
+#[test]
+fn quality_selection_applies_when_captured_and_preserves_lossless_wavs() -> Result<()> {
+    let root = TempDir::new()?;
+    let archive = store(&root, u64::MAX);
+    let session = archive.start_session("test", "live")?;
+    let compressed = archive.save(session, "test", 100, 1, &[2; 16_000])?;
+    archive.update_settings(SettingsUpdate {
+        audio_format: Some(AudioFormat::Wav),
+        ..Default::default()
+    })?;
+    let lossless = archive.save(session, "test", 100, 1000, &[4; 16_000])?;
+    archive.process_pending()?;
+    assert_eq!(archive.audio(compressed)?.unwrap().1, "audio/ogg");
+    assert_eq!(archive.audio(lossless)?.unwrap().1, "audio/wav");
+    assert_eq!(archive.recording_stats()?.recording_duration_ms, 2000);
+    drop(archive);
+    let archive = store(&root, u64::MAX);
+    assert_eq!(archive.audio(lossless)?.unwrap().1, "audio/wav");
+    assert_eq!(fs::metadata(archive.file(lossless, "wav"))?.len(), 32_044);
     Ok(())
 }

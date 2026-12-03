@@ -23,3 +23,4 @@ __pycache__/
 *.iq
 *.zip
 watchboard-settings.json
+recording-move.json

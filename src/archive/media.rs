@@ -52,10 +52,35 @@ pub(super) fn complete_wav(path: &Path, samples: u64) -> Result<bool> {
     Ok(actual == header(samples)?)
 }
 
+pub(super) fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 pub(super) fn publish(part: &Path, final_path: &Path) -> Result<()> {
     fs::rename(part, final_path)?;
-    #[cfg(unix)]
-    File::open(final_path.parent().context("invalid clip directory")?)?.sync_all()?;
+    sync_dir(final_path.parent().context("invalid clip directory")?)
+}
+
+pub(super) fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
+    let directory = path.parent().context("Missing parent directory")?;
+    replace_json(path, directory, value)?;
+    sync_dir(directory)
+}
+
+pub(super) fn replace_json(
+    path: &Path,
+    directory: &Path,
+    value: &impl serde::Serialize,
+) -> Result<()> {
+    // NamedTempFile is private (0600 on Unix) before and after the rename.
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(staged.as_file_mut(), value)?;
+    staged.as_file().sync_all()?;
+    staged.persist(path)?;
     Ok(())
 }
 
@@ -75,7 +100,7 @@ pub(super) fn size(path: &Path) -> Result<u64> {
     }
 }
 
-pub(super) fn encode(wav: &Path, part: &Path) -> Result<()> {
+pub(super) fn encode(wav: &Path, part: &Path, kbps: u16) -> Result<()> {
     let status = Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(wav)
@@ -87,14 +112,9 @@ pub(super) fn encode(wav: &Path, part: &Path) -> Result<()> {
             "-application",
             "voip",
             "-b:a",
-            "20k",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-f",
-            "ogg",
         ])
+        .arg(format!("{kbps}k"))
+        .args(["-ar", "16000", "-ac", "1", "-f", "ogg"])
         .arg(part)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
