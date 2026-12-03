@@ -1,5 +1,6 @@
 import array
 import io
+import json
 import math
 import os
 import struct
@@ -61,6 +62,15 @@ class ReceiverTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             run_receiver("noaa-weather", "--mode", "iq")
 
+    def test_filter_bank_rejects_an_off_grid_channel(self):
+        profile = load_profile(PROFILES / "marine-vhf.json")
+        profile["channels"][0]["frequency_hz"] += 12_500
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "off-grid.json"
+            path.write_text(json.dumps(profile), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "on the tuner frequency grid"):
+                load_profile(path)
+
     @unittest.skipUnless(os.environ.get("A16T_TEST_GNURADIO") == "1",
                          "opt in with A16T_TEST_GNURADIO=1 and GNU Radio installed")
     def test_am_and_fm_full_iq_replay(self):
@@ -101,23 +111,27 @@ class ReceiverTests(unittest.TestCase):
         profile = load_profile(PROFILES / "marine-vhf.json")
         group = profile["capture_groups"][0]
         rf_rate = group["sample_rate_hz"]
-        # Both carriers land on odd-numbered 25 kHz bins, on opposite sides
-        # of the tuner. The other 46 channels, including their neighbors, are quiet.
-        tones = {"marine-66a": 700, "marine-88": 1100}
-        carriers = [(ch["frequency_hz"] - group["center_frequency_hz"], tones[ch["id"]])
-                    for ch in profile["channels"] if ch["id"] in tones]
-        self.assertEqual(len(carriers), 2)
+        # First check isolation with two occupied channels on either side of
+        # the tuner. Then give all 48 channels distinct simultaneous tones.
+        pair = {"marine-66a": 700, "marine-88": 1100}
+        tones = {ch["id"]: 400 + 40 * index for index, ch in enumerate(profile["channels"])}
+        intervals = [(5, {}), (10, pair), (5, {}), (10, tones), (5, {})]
+        # Each carrier and tone repeats after 100 ms, including the tuning error.
+        t = np.arange(rf_rate // 10) / rf_rate
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "two-calls.c64"
+            path = Path(tmp) / "simultaneous.c64"
             with path.open("wb") as output:
-                for first in range(0, 2 * rf_rate, 65536):
-                    t = (first + np.arange(min(65536, 2 * rf_rate - first))) / rf_rate
+                for periods, active in intervals:
+                    carriers = [(ch["frequency_hz"] - group["center_frequency_hz"] + 1_500, active[ch["id"]])
+                                for ch in profile["channels"] if ch["id"] in active]
+                    amplitude = 0.8 / max(len(carriers), 1)
                     signal = np.zeros(len(t), dtype=np.complex128)
                     for offset, tone in carriers:
                         phase = 2 * np.pi * offset * t + (2000 / tone) * np.sin(2 * np.pi * tone * t)
-                        signal += 0.25 * np.exp(1j * phase)
-                    signal *= (t >= 0.5) & (t < 1.5)
-                    output.write(signal.astype(np.complex64).tobytes())
+                        signal += amplitude * np.exp(1j * phase)
+                    period = signal.astype(np.complex64).tobytes()
+                    for _ in range(periods):
+                        output.write(period)
             # Substitute only the USB source so this runs the continuous live
             # scheduler configuration. The finite RF file sets the test's endpoint.
             source = blocks.file_source(gr.sizeof_gr_complex, str(path), False)
@@ -130,19 +144,22 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(set(captured), set(range(48)))
         self.assertEqual(len({len(audio) for audio in captured.values()}), 1)
         for index, channel in enumerate(profile["channels"]):
-            with self.subTest(channel=channel["id"]):
+            identifier = channel["id"]
+            with self.subTest(channel=identifier):
                 pcm = np.asarray(captured[index], dtype=np.float64)
-                self.assertAlmostEqual(len(pcm), 2 * RATE, delta=RATE // 50)
-                for quiet in (pcm[RATE // 8:RATE // 4], pcm[7 * RATE // 4:]):
+                self.assertAlmostEqual(len(pcm), 3.5 * RATE, delta=RATE // 50)
+                for quiet in (pcm[RATE // 8:RATE // 4], pcm[7 * RATE // 4:15 * RATE // 8]):
                     self.assertLess(np.sqrt(np.mean(quiet ** 2)), 50)
-                burst = pcm[3 * RATE // 4:5 * RATE // 4]
-                if channel["id"] in tones:
+                for start, tone in ((0.75, pair.get(identifier)), (2.25, tones[identifier])):
+                    burst = pcm[int(start * RATE):int((start + 0.5) * RATE)]
+                    if tone is None:
+                        self.assertLess(np.sqrt(np.mean(burst ** 2)), 50)
+                        continue
                     spectrum = 2 * np.abs(np.fft.rfft(burst)) / len(burst)
                     peak = int(np.argmax(spectrum))
+                    self.assertLess(abs(np.mean(burst)), 10)
                     self.assertGreater(spectrum[peak], 500)
-                    self.assertAlmostEqual(peak * RATE / len(burst), tones[channel["id"]], delta=2)
-                else:
-                    self.assertLess(np.sqrt(np.mean(burst ** 2)), 50)
+                    self.assertAlmostEqual(peak * RATE / len(burst), tone, delta=2)
 
 
 if __name__ == "__main__":

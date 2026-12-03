@@ -25,6 +25,7 @@
       "bias_tee": false,
       "audio_rate_hz": 16000,
       "channel_rate_hz": 32000,
+      "channel_spacing_hz": 25000,
       "audio_pass_hz": 5000,
       "audio_stop_hz": 6500
     }

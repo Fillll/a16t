@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The 48-channel Marine VHF profile shares its RF filtering and batches FM processing to reduce receiver load on small hosts while preserving simultaneous reception.
+
 Profile switches save final recordings even when many channels finish together. Queued recordings stay playable while encoding and transcription resume after the switch.
 
 The Watchboard puts newly active channels first, followed by idle channels ordered by how recently they were active. Idle rows show the elapsed time or Never.
@@ -17,8 +19,6 @@ New airband profiles cover SFO Tower and Oakland North Tower together, and groun
 The Watchboard now includes a rolling one-hour timeline for every channel in the active profile, with live activity and playback of archived transmissions.
 
 The compact timeline uses a thin line for each channel and colored drops for transmission types. Hover or keyboard focus reveals the call details and transcript preview. Priority types come from recognized signals in the transcript, and routine channel-based labels identify their source.
-
-The full Marine VHF profile processes all 48 channels simultaneously with a lower intermediate sample rate and batched GNU Radio scheduling for continuous reception.
 
 ## 0.1.0
 

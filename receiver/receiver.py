@@ -34,6 +34,22 @@ def load_profile(path):
         raise ValueError("sample rates must permit integer RF and audio decimation")
     if group.get("bias_tee", False):
         raise ValueError("the receiver requires bias tee off")
+    if "channel_spacing_hz" in group:
+        spacing = group["channel_spacing_hz"]
+        if (
+            type(spacing) is not int
+            or not 25_000 <= spacing <= channel_rate
+            or spacing >= rate
+            or rate % spacing
+        ):
+            raise ValueError("filter-bank spacing must divide the RF rate and be between 25000 and the channel rate")
+        frequencies = {channel["frequency_hz"] for channel in channels}
+        center = group["center_frequency_hz"]
+        if len(frequencies) != len(channels) or any(
+            channel["modulation"] != "nfm" or (channel["frequency_hz"] - center) % spacing
+            for channel in channels
+        ):
+            raise ValueError("the filter bank requires distinct narrow-FM channels on the tuner frequency grid")
     ids = [channel["id"] for channel in channels]
     if len(set(ids)) != len(ids):
         raise ValueError("channel IDs must be unique")
@@ -119,9 +135,9 @@ def main():
             else:
                 try:
                     from flowgraph import run_graph
+                    run_graph(profile, writer, args)
                 except ModuleNotFoundError as exc:
                     raise RuntimeError(f"GNU Radio live/IQ dependency unavailable: {exc.name}; check the configured Python") from exc
-                run_graph(profile, writer, args)
         except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
             print(f"receiver: {exc}", file=sys.stderr)
             return 1

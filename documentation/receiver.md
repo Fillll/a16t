@@ -8,7 +8,11 @@ To monitor all 48 Marine VHF channels simultaneously, run the following command 
 cargo run --release --locked -- --mode live --profile profiles/marine-vhf.json --python python3
 ```
 
-The full marine profile uses one 2.4 MHz RF capture. Each channel filter decimates to 32 kHz before FM demodulation and 16 kHz audio output. For continuous sessions of 16 or more channels, GNU Radio schedules the channel filters and PCM sinks in multiples of 256 audio samples (16 ms). These larger batches reduce scheduler overhead. To check real-time operation, time the PCM payload from a few live listening endpoints. Each should deliver about 32,000 bytes per second after its 44-byte WAV header. A fresh last-sample timestamp alone can also occur when the radio is losing input.
+The full marine profile shares one polyphase filter bank across a 2.4 MHz RF capture. Its 96 bins are spaced 25 kHz apart. The filter bank produces the 48 selected channels at 32 kHz. One batch processes RF squelch, FM demodulation and 16 kHz audio for those channels with separate filter state for each channel. This reduces both RF filtering work and scheduler overhead. Profiles with no `channel_spacing_hz` use an independent GNU Radio chain for each channel.
+
+To use the filter bank, set `channel_spacing_hz` in the capture group. Use distinct narrow-FM frequencies at whole spacing intervals from the tuner center. The spacing must divide the RF sample rate, be smaller than it, and be between 25 kHz and the channel sample rate, inclusive. The channel sample rate still needs to divide the RF rate and be a multiple of 16 kHz. [GNU Radio filter-bank reference](https://gnuradio.readthedocs.io/en/latest/classgr_1_1filter_1_1pfb__channelizer__ccf.html)
+
+Continuous sessions with 16 or more channels batch the PCM output in multiples of 256 audio samples (16 ms) to reduce scheduler overhead. To check real-time operation, time the PCM payload from several live listening endpoints. Each should deliver about 32,000 bytes per second after its 44-byte WAV header. A fresh last-sample timestamp alone can also occur when the radio is losing input.
 
 ## San Francisco and Oakland airband
 
@@ -28,10 +32,11 @@ cargo run --release --locked -- --mode live --profile profiles/sfo-oak-towers.js
 
 ## Hardware and receive checks
 
-The live adapter uses GNU Radio 3.10 with its Python modules, gr-soapy, SoapySDR, the RTL-SDR device module, and an RTL-SDR Blog V3 with an antenna. Run these with the same Python that will start the receiver.
+The live adapter uses GNU Radio 3.10 with its Python modules, gr-soapy, SoapySDR, the RTL-SDR device module, and an RTL-SDR Blog V3 with an antenna. Filter-bank profiles also require SciPy in the receiver's Python environment. Run these checks with the same Python that will start the receiver.
 
 ```sh
 python3 -c 'from gnuradio import analog, blocks, filter, gr, soapy; import numpy; print(gr.version())'
+python3 -c 'from scipy.signal import lfilter'
 SoapySDRUtil --find="driver=rtlsdr"
 ```
 
@@ -93,4 +98,4 @@ python3 -m unittest discover -s receiver/tests -v
 A16T_TEST_GNURADIO=1 python3 -m unittest discover -s receiver/tests -v
 ```
 
-The opt-in test generates RF input, runs the full GNU Radio receive path for AM and NFM, checks the recovered tone frequency and quiet intervals, and checks adjacent channels. It requires GNU Radio and NumPy and can run without attached hardware.
+The opt-in tests generate RF input and run the full GNU Radio receive path for AM and NFM. The full marine test checks quiet sections, separation between adjacent channels and the pitch recovered on every channel when all 48 carry signals simultaneously. The tests require GNU Radio, NumPy and SciPy and can run without attached hardware.
