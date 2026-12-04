@@ -18,6 +18,9 @@ PRIVATE_PARTS = {"runtime_data", "captures", "pipeline", ".vault-password", ".DS
 PRIVATE_SUFFIXES = {".token", ".sqlite", ".sqlite3", ".db", ".zip", ".cu8", ".c64",
                    ".rttm", ".wav", ".opus", ".ogg", ".frames", ".mp3", ".pem", ".key"}
 PUBLIC_AUDIO = {"examples/weather-broadcast.opus", "examples/weather-watchboard.opus"}
+PUBLIC_IMAGES = {
+    "documentation/assets/timeline.png": "47acfddef2fa2efe8709468ab672ccfd8c0fcc710b3f3dac921d2c39742d1ce5",
+}
 
 
 def git(*args):
@@ -56,6 +59,9 @@ def main():
                     raise ValueError("mismatched provenance")
             except (ValueError, KeyError, TypeError):
                 issues.append(f"{name}: missing or mismatched field recording provenance")
+        elif name in PUBLIC_IMAGES:
+            if hashlib.sha256(data).hexdigest() != PUBLIC_IMAGES[name]:
+                issues.append(f"{name}: image checksum does not match the reviewed file")
         elif b"\0" in data or SIGNATURE.search(data) or re.search(rb"/Users/[a-zA-Z0-9_-]+/", data):
             issues.append(f"{name}: binary content, credential-shaped text, or personal path")
     for msg in issues:
