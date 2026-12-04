@@ -1,12 +1,14 @@
 # Version history
 
-## Unreleased
+## 1.0.0
+
+A16T pairs a live Watchboard with a per-channel Timeline for reviewing recorded radio traffic in the browser. It runs locally with an RTL-SDR receiver and supports replay without radio hardware.
 
 Settings moves the entire audio archive when its folder changes and lets operators choose an audio quality. Storage estimates compare Opus and WAV at the configured limit.
 
 Watchboard assets are versioned so browser caches load the scripts that match the active screen.
 
-Watchboard Settings adds live archive usage, a recording folder and size limit, and transcription controls with private OpenAI key entry. Operators can update these while the receiver is running.
+Watchboard Settings adds live archive usage, a recording folder and size limit, and transcription controls with masked OpenAI key entry and a show or hide button. Operators can update these while the receiver is running.
 
 The 48-channel Marine VHF profile shares its RF filtering and batches FM processing to reduce receiver load on small hosts while preserving simultaneous reception.
 
